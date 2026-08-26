@@ -1,0 +1,191 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+from typing import Any
+
+import httpx
+
+from .config import ProviderConfig, TIMEZONE
+from .models import AccountSnapshot, UsageRecord
+
+
+class ProviderError(RuntimeError):
+    pass
+
+
+def _unwrap(payload: Any) -> Any:
+    """Peel common API envelopes without assuming a single backend wrapper."""
+    current = payload
+    for _ in range(3):
+        if not isinstance(current, dict):
+            return current
+        if "data" in current and isinstance(current["data"], (dict, list)):
+            current = current["data"]
+            continue
+        if "result" in current and isinstance(current["result"], (dict, list)):
+            current = current["result"]
+            continue
+        break
+    return current
+
+
+def _number(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _integer(value: Any) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+class UsageProviderClient:
+    def __init__(
+        self,
+        config: ProviderConfig,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        timeout: float = 15.0,
+    ) -> None:
+        self.config = config
+        self._client = httpx.AsyncClient(
+            base_url=config.base_url,
+            timeout=timeout,
+            transport=transport,
+            follow_redirects=True,
+        )
+
+    async def close(self) -> None:
+        await self._client.aclose()
+
+    def _headers(self) -> dict[str, str]:
+        token = self.config.bearer_token
+        if not token:
+            raise ProviderError(f"{self.config.name} is not configured")
+        headers = {
+            "Authorization": f"Bearer {token}",
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+            "X-User-UI-Request": "true",
+            "Content-Type": "application/json",
+        }
+        if self.config.device_id:
+            headers["X-Device-ID"] = self.config.device_id
+        return headers
+
+    async def _get(self, path: str, *, params: dict[str, Any] | None = None) -> Any:
+        query = dict(params or {})
+        query.setdefault("timezone", TIMEZONE)
+        response = await self._client.get(path, params=query, headers=self._headers())
+        if response.status_code in (401, 403):
+            raise ProviderError(f"authentication expired ({response.status_code})")
+        response.raise_for_status()
+        try:
+            return _unwrap(response.json())
+        except ValueError as exc:
+            raise ProviderError("upstream returned non-JSON response") from exc
+
+    async def get_snapshot(self) -> AccountSnapshot:
+        if not self.config.configured:
+            return AccountSnapshot.error_snapshot(
+                provider=self.config.slug,
+                provider_name=self.config.name,
+                currency_label=self.config.currency_label,
+                error="not configured",
+            )
+
+        try:
+            user, stats = await asyncio.gather(
+                self._get("/auth/me"),
+                self._get("/usage/dashboard/stats"),
+            )
+            user = user if isinstance(user, dict) else {}
+            stats = stats if isinstance(stats, dict) else {}
+            return AccountSnapshot(
+                provider=self.config.slug,
+                provider_name=self.config.name,
+                currency_label=self.config.currency_label,
+                collected_at=datetime.now(timezone.utc).isoformat(),
+                balance=_number(user.get("balance")),
+                total_cost=_number(stats.get("total_cost")),
+                today_cost=_number(stats.get("today_cost")),
+                total_actual_cost=_number(stats.get("total_actual_cost")),
+                today_actual_cost=_number(stats.get("today_actual_cost")),
+                total_requests=_integer(stats.get("total_requests")),
+                today_requests=_integer(stats.get("today_requests")),
+                total_tokens=_integer(stats.get("total_tokens")),
+                today_tokens=_integer(stats.get("today_tokens")),
+                total_input_tokens=_integer(stats.get("total_input_tokens")),
+                today_input_tokens=_integer(stats.get("today_input_tokens")),
+                total_output_tokens=_integer(stats.get("total_output_tokens")),
+                today_output_tokens=_integer(stats.get("today_output_tokens")),
+                total_cache_read_tokens=_integer(stats.get("total_cache_read_tokens")),
+                today_cache_read_tokens=_integer(stats.get("today_cache_read_tokens")),
+                total_cache_creation_tokens=_integer(stats.get("total_cache_creation_tokens")),
+                today_cache_creation_tokens=_integer(stats.get("today_cache_creation_tokens")),
+                rpm=_number(stats.get("rpm")),
+                tpm=_number(stats.get("tpm")),
+                average_duration_ms=_number(stats.get("average_duration_ms")),
+            )
+        except (httpx.HTTPError, ProviderError) as exc:
+            return AccountSnapshot.error_snapshot(
+                provider=self.config.slug,
+                provider_name=self.config.name,
+                currency_label=self.config.currency_label,
+                error=str(exc),
+            )
+
+    async def get_recent_usage(self, *, limit: int = 20) -> list[UsageRecord]:
+        if not self.config.configured:
+            return []
+        payload = await self._get(
+            "/usage",
+            params={
+                "page": 1,
+                "page_size": min(max(limit, 1), 100),
+                "sort_by": "created_at",
+                "sort_order": "desc",
+            },
+        )
+        if not isinstance(payload, dict):
+            return []
+        items = payload.get("items", [])
+        if not isinstance(items, list):
+            return []
+
+        result: list[UsageRecord] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            api_key = item.get("api_key") if isinstance(item.get("api_key"), dict) else {}
+            result.append(
+                UsageRecord(
+                    provider=self.config.slug,
+                    provider_name=self.config.name,
+                    id=item.get("id"),
+                    created_at=item.get("created_at"),
+                    api_key_name=api_key.get("name"),
+                    model=item.get("model"),
+                    reasoning_effort=item.get("reasoning_effort"),
+                    endpoint=item.get("inbound_endpoint"),
+                    request_type=item.get("request_type"),
+                    billing_mode=item.get("billing_mode"),
+                    input_tokens=_integer(item.get("input_tokens")),
+                    output_tokens=_integer(item.get("output_tokens")),
+                    cache_read_tokens=_integer(item.get("cache_read_tokens")),
+                    cache_creation_tokens=_integer(item.get("cache_creation_tokens")),
+                    actual_cost=_number(item.get("actual_cost")),
+                    total_cost=_number(item.get("total_cost")),
+                    first_token_ms=_number(item.get("first_token_ms")),
+                    duration_ms=_number(item.get("duration_ms")),
+                )
+            )
+        return result
