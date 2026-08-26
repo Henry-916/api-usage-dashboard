@@ -19,7 +19,7 @@ class FakeCredentialSource:
     async def get_credentials(self, _: str):
         return self.credentials
 
-    async def refresh_credentials(self, _: str):
+    async def refresh_credentials(self, _: str, stale_authorization: str | None = None):
         self.refresh_count += 1
         if self.refreshed:
             self.credentials = BrowserCredentials(authorization=self.refreshed)
