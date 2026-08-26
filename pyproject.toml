@@ -1,6 +1,6 @@
 [project]
 name = "api-usage-dashboard"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local unified usage dashboard for UU API, Yundu and MyTokk"
 requires-python = ">=3.11"
 dependencies = [
@@ -8,6 +8,7 @@ dependencies = [
   "httpx>=0.28,<1",
   "uvicorn[standard]>=0.35,<1",
   "python-dotenv>=1.1,<2",
+  "playwright>=1.55,<2",
 ]
 
 [project.optional-dependencies]
