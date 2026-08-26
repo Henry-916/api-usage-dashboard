@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>API Usage Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">LOCAL · PRIVATE</p>
+        <h1>API Usage Dashboard</h1>
+        <p class="muted">UU API · 云渡 · MyTokk</p>
+      </div>
+      <button id="refreshBtn" class="primary">刷新数据</button>
+    </header>
+
+    <section id="notice" class="notice hidden"></section>
+    <section id="cards" class="cards"></section>
+
+    <section class="panel">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">RECENT</p>
+          <h2>最近调用</h2>
+        </div>
+        <span id="updatedAt" class="muted"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>时间</th><th>站点</th><th>模型</th><th>API Key</th>
+              <th>Input</th><th>Output</th><th>Cache</th><th>实际费用</th><th>延迟</th>
+            </tr>
+          </thead>
+          <tbody id="usageBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
