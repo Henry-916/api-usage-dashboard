@@ -95,7 +95,8 @@ class UsageProviderClient:
         query.setdefault("timezone", TIMEZONE)
 
         for attempt in range(2):
-            response = await self._client.get(path, params=query, headers=await self._headers())
+            headers = await self._headers()
+            response = await self._client.get(path, params=query, headers=headers)
             if response.status_code not in (401, 403):
                 response.raise_for_status()
                 try:
@@ -104,7 +105,9 @@ class UsageProviderClient:
                     raise ProviderError("upstream returned non-JSON response") from exc
 
             if attempt == 0:
-                refreshed = await self.credential_source.refresh_credentials(self.config.slug)
+                refreshed = await self.credential_source.refresh_credentials(
+                    self.config.slug, headers.get("Authorization")
+                )
                 if refreshed is not None:
                     continue
             raise ProviderError(f"authentication expired ({response.status_code}); login required")
