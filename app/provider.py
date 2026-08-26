@@ -3,9 +3,11 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
+from .browser_auth import CredentialSource
 from .config import ProviderConfig, TIMEZONE
 from .models import AccountSnapshot, UsageRecord
 
@@ -52,11 +54,13 @@ class UsageProviderClient:
     def __init__(
         self,
         config: ProviderConfig,
+        credential_source: CredentialSource,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
         timeout: float = 15.0,
     ) -> None:
         self.config = config
+        self.credential_source = credential_source
         self._client = httpx.AsyncClient(
             base_url=config.base_url,
             timeout=timeout,
@@ -67,41 +71,47 @@ class UsageProviderClient:
     async def close(self) -> None:
         await self._client.aclose()
 
-    def _headers(self) -> dict[str, str]:
-        token = self.config.bearer_token
-        if not token:
-            raise ProviderError(f"{self.config.name} is not configured")
+    async def _headers(self) -> dict[str, str]:
+        credentials = await self.credential_source.get_credentials(self.config.slug)
+        if credentials is None:
+            raise ProviderError("login required")
+
+        parsed = urlsplit(self.config.dashboard_url)
+        origin = f"{parsed.scheme}://{parsed.netloc}"
         headers = {
-            "Authorization": f"Bearer {token}",
+            "Authorization": credentials.authorization,
             "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
             "X-User-UI-Request": "true",
             "Content-Type": "application/json",
+            "Origin": origin,
+            "Referer": self.config.dashboard_url,
         }
-        if self.config.device_id:
-            headers["X-Device-ID"] = self.config.device_id
+        if credentials.device_id:
+            headers["X-Device-ID"] = credentials.device_id
         return headers
 
     async def _get(self, path: str, *, params: dict[str, Any] | None = None) -> Any:
         query = dict(params or {})
         query.setdefault("timezone", TIMEZONE)
-        response = await self._client.get(path, params=query, headers=self._headers())
-        if response.status_code in (401, 403):
-            raise ProviderError(f"authentication expired ({response.status_code})")
-        response.raise_for_status()
-        try:
-            return _unwrap(response.json())
-        except ValueError as exc:
-            raise ProviderError("upstream returned non-JSON response") from exc
+
+        for attempt in range(2):
+            response = await self._client.get(path, params=query, headers=await self._headers())
+            if response.status_code not in (401, 403):
+                response.raise_for_status()
+                try:
+                    return _unwrap(response.json())
+                except ValueError as exc:
+                    raise ProviderError("upstream returned non-JSON response") from exc
+
+            if attempt == 0:
+                refreshed = await self.credential_source.refresh_credentials(self.config.slug)
+                if refreshed is not None:
+                    continue
+            raise ProviderError(f"authentication expired ({response.status_code}); login required")
+
+        raise ProviderError("request failed")
 
     async def get_snapshot(self) -> AccountSnapshot:
-        if not self.config.configured:
-            return AccountSnapshot.error_snapshot(
-                provider=self.config.slug,
-                provider_name=self.config.name,
-                currency_label=self.config.currency_label,
-                error="not configured",
-            )
-
         try:
             user, stats = await asyncio.gather(
                 self._get("/auth/me"),
@@ -144,8 +154,6 @@ class UsageProviderClient:
             )
 
     async def get_recent_usage(self, *, limit: int = 20) -> list[UsageRecord]:
-        if not self.config.configured:
-            return []
         payload = await self._get(
             "/usage",
             params={
