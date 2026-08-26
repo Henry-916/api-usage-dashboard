@@ -22,7 +22,9 @@ class CredentialSource(Protocol):
     async def get_credentials(self, provider_slug: str) -> BrowserCredentials | None:
         ...
 
-    async def refresh_credentials(self, provider_slug: str) -> BrowserCredentials | None:
+    async def refresh_credentials(
+        self, provider_slug: str, stale_authorization: str | None = None
+    ) -> BrowserCredentials | None:
         ...
 
 
@@ -123,11 +125,21 @@ class BrowserAuthManager:
     async def get_credentials(self, provider_slug: str) -> BrowserCredentials | None:
         return self._credentials.get(provider_slug)
 
-    async def refresh_credentials(self, provider_slug: str) -> BrowserCredentials | None:
+    async def refresh_credentials(
+        self, provider_slug: str, stale_authorization: str | None = None
+    ) -> BrowserCredentials | None:
         self._require_provider(provider_slug)
         async with self._refresh_locks[provider_slug]:
-            previous = self._credentials.get(provider_slug)
-            previous_authorization = previous.authorization if previous else None
+            current = self._credentials.get(provider_slug)
+            if (
+                stale_authorization is not None
+                and current is not None
+                and current.authorization != stale_authorization
+            ):
+                return current
+
+            previous = current
+            previous_authorization = stale_authorization or (previous.authorization if previous else None)
             event = self._credential_events[provider_slug]
             event.clear()
             await self.open_provider(provider_slug, reload=True, focus=False)
