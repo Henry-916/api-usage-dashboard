@@ -1,4 +1,5 @@
 const cards = document.querySelector('#cards');
+const authPanel = document.querySelector('#authPanel');
 const usageBody = document.querySelector('#usageBody');
 const refreshBtn = document.querySelector('#refreshBtn');
 const updatedAt = document.querySelector('#updatedAt');
@@ -12,6 +13,43 @@ const fmtTime = (value) => {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false });
 };
 const esc = (value) => String(value ?? '—').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+
+function renderAuth(items) {
+  authPanel.innerHTML = items.map(item => {
+    const ready = item.authenticated && (!item.requires_device_id || item.device_id_captured);
+    const detail = ready
+      ? `已捕获登录态${item.captured_at ? ` · ${esc(fmtTime(item.captured_at))}` : ''}`
+      : item.authenticated
+        ? '已捕获 Bearer，但缺少设备标识'
+        : '需要在本地浏览器登录';
+    return `
+      <article class="auth-row">
+        <div class="auth-copy">
+          <span class="status ${ready ? '' : 'bad'}"></span>
+          <div><strong>${esc(item.name)}</strong><span>${detail}</span></div>
+        </div>
+        <button class="secondary login-btn" data-provider="${esc(item.slug)}">${ready ? '打开后台' : '登录'}</button>
+      </article>`;
+  }).join('');
+
+  document.querySelectorAll('.login-btn').forEach(button => {
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      const provider = button.dataset.provider;
+      try {
+        await getJSON(`/api/auth/open/${encodeURIComponent(provider)}`, { method: 'POST' });
+        notice.textContent = '浏览器已切到对应站点。完成登录后，网页会自动捕获新的登录态；再点“刷新数据”即可。';
+        notice.classList.remove('hidden');
+        setTimeout(load, 2500);
+      } catch (error) {
+        notice.textContent = `打开登录页失败：${error.message}`;
+        notice.classList.remove('hidden');
+      } finally {
+        button.disabled = false;
+      }
+    });
+  });
+}
 
 function renderCards(items) {
   cards.innerHTML = items.map(item => {
@@ -38,7 +76,7 @@ function renderCards(items) {
 
 function renderUsage(items) {
   if (!items.length) {
-    usageBody.innerHTML = '<tr><td colspan="9" class="muted">暂无数据；请先配置账户 Bearer Token。</td></tr>';
+    usageBody.innerHTML = '<tr><td colspan="9" class="muted">暂无数据；首次使用请在上方完成三站登录。</td></tr>';
     return;
   }
   usageBody.innerHTML = items.map(item => {
@@ -71,12 +109,14 @@ async function load() {
     ]);
     renderCards(dashboard);
     renderUsage(usage);
+    renderAuth(providers);
     updatedAt.textContent = `更新：${new Date().toLocaleTimeString('zh-CN', {hour12: false})}`;
-    const missing = providers.filter(p => !p.configured).map(p => p.name);
+
+    const missing = providers.filter(p => !p.authenticated).map(p => p.name);
     if (missing.length) {
-      notice.textContent = `尚未配置：${missing.join('、')}。复制 .env.example 为 .env 后填入账户 Bearer Token。`;
+      notice.textContent = `等待登录：${missing.join('、')}。点击“登录”，在程序打开的本地 Chromium 中完成登录即可，不需要复制 Bearer Token。`;
       notice.classList.remove('hidden');
-    } else {
+    } else if (!notice.textContent.includes('浏览器已切到')) {
       notice.classList.add('hidden');
     }
   } catch (error) {
@@ -91,6 +131,9 @@ refreshBtn.addEventListener('click', async () => {
   try {
     await getJSON('/api/refresh', { method: 'POST' });
     await load();
+  } catch (error) {
+    notice.textContent = `刷新失败：${error.message}`;
+    notice.classList.remove('hidden');
   } finally {
     refreshBtn.disabled = false;
     refreshBtn.textContent = '刷新数据';
