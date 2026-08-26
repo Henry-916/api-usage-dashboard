@@ -4,16 +4,30 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from .config import COLLECT_INTERVAL_SECONDS, DATABASE_PATH
+from .browser_auth import BrowserAuthManager
+from .config import (
+    BROWSER_AUTO_OPEN,
+    BROWSER_HEADLESS,
+    BROWSER_PROFILE_PATH,
+    COLLECT_INTERVAL_SECONDS,
+    DATABASE_PATH,
+    PROVIDERS,
+)
 from .db import SnapshotStore
 from .service import DashboardService
 
 store = SnapshotStore(DATABASE_PATH)
-service = DashboardService(store)
+auth_manager = BrowserAuthManager(
+    PROVIDERS,
+    profile_path=BROWSER_PROFILE_PATH,
+    headless=BROWSER_HEADLESS,
+    auto_open=BROWSER_AUTO_OPEN,
+)
+service = DashboardService(store, auth_manager)
 collector_task: asyncio.Task | None = None
 
 
@@ -22,7 +36,6 @@ async def collector_loop() -> None:
         try:
             await service.refresh()
         except Exception:
-            # A failed provider is captured as an error snapshot; this protects the loop itself.
             pass
         await asyncio.sleep(COLLECT_INTERVAL_SECONDS)
 
@@ -31,6 +44,7 @@ async def collector_loop() -> None:
 async def lifespan(_: FastAPI):
     global collector_task
     await store.init()
+    await auth_manager.start()
     try:
         await service.refresh()
     except Exception:
@@ -42,9 +56,10 @@ async def lifespan(_: FastAPI):
         with suppress(asyncio.CancelledError):
             await collector_task
     await service.close()
+    await auth_manager.close()
 
 
-app = FastAPI(title="API Usage Dashboard", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="API Usage Dashboard", version="0.2.0", lifespan=lifespan)
 STATIC_DIR = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -56,12 +71,29 @@ async def index() -> FileResponse:
 
 @app.get("/api/health")
 async def health() -> dict:
-    return {"ok": True, "collector_interval_seconds": COLLECT_INTERVAL_SECONDS}
+    return {
+        "ok": True,
+        "collector_interval_seconds": COLLECT_INTERVAL_SECONDS,
+        "browser_headless": BROWSER_HEADLESS,
+    }
 
 
 @app.get("/api/providers")
 async def providers() -> list[dict]:
     return service.provider_status()
+
+
+@app.get("/api/auth/status")
+async def auth_status() -> list[dict]:
+    return auth_manager.status()
+
+
+@app.post("/api/auth/open/{provider_slug}")
+async def open_auth(provider_slug: str) -> list[dict]:
+    try:
+        return await service.open_login(provider_slug)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @app.get("/api/dashboard")
