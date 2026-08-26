@@ -3,15 +3,19 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime
 
+from .browser_auth import BrowserAuthManager
 from .config import PROVIDERS
 from .db import SnapshotStore
 from .provider import UsageProviderClient
 
 
 class DashboardService:
-    def __init__(self, store: SnapshotStore) -> None:
+    def __init__(self, store: SnapshotStore, auth_manager: BrowserAuthManager) -> None:
         self.store = store
-        self.clients = {cfg.slug: UsageProviderClient(cfg) for cfg in PROVIDERS}
+        self.auth_manager = auth_manager
+        self.clients = {
+            cfg.slug: UsageProviderClient(cfg, auth_manager) for cfg in PROVIDERS
+        }
         self._refresh_lock = asyncio.Lock()
 
     async def close(self) -> None:
@@ -52,15 +56,22 @@ class DashboardService:
         return [record.to_dict() for record in records[:limit]]
 
     def provider_status(self) -> list[dict]:
+        auth_by_slug = {item["slug"]: item for item in self.auth_manager.status()}
         return [
             {
                 "slug": cfg.slug,
                 "name": cfg.name,
                 "base_url": cfg.base_url,
-                "configured": cfg.configured,
+                "dashboard_url": cfg.dashboard_url,
                 "currency_label": cfg.currency_label,
-                "requires_device_id": cfg.device_id_env is not None,
-                "device_id_configured": bool(cfg.device_id) if cfg.device_id_env else None,
+                "requires_device_id": cfg.requires_device_id,
+                "authenticated": auth_by_slug.get(cfg.slug, {}).get("authenticated", False),
+                "captured_at": auth_by_slug.get(cfg.slug, {}).get("captured_at"),
+                "device_id_captured": auth_by_slug.get(cfg.slug, {}).get("device_id_captured", False),
             }
             for cfg in PROVIDERS
         ]
+
+    async def open_login(self, provider_slug: str) -> list[dict]:
+        await self.auth_manager.open_provider(provider_slug, focus=True)
+        return self.provider_status()
