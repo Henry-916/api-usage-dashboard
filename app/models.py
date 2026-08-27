@@ -77,3 +77,31 @@ class UsageRecord:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+@dataclass(slots=True)
+class ModelUsageStat:
+    provider: str
+    provider_name: str
+    model: str
+    requests: int
+    total_tokens: int
+    actual_cost: float | None
+    standard_cost: float | None
+    cost_group: str
+    currency_label: str
+
+
+@dataclass(slots=True)
+class TokenTrendPoint:
+    provider: str
+    provider_name: str
+    date: str
+    input_tokens: int
+    output_tokens: int
+    cache_creation_tokens: int
+    cache_read_tokens: int
+    actual_cost: float | None
+    standard_cost: float | None
+    cost_group: str
+    currency_label: str
