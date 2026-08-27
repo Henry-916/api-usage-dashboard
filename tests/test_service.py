@@ -12,7 +12,7 @@ class FakeAuthManager:
 
 
 class FakeClient:
-    def __init__(self,*,models=None,trend=None,latest=None,error=None): self.models=models or []; self.trend=trend or []; self.latest=latest; self.error=error
+    def __init__(self,*,models=None,trend=None,latest=None,usage=None,error=None): self.models=models or []; self.trend=trend or []; self.latest=latest; self.usage=usage or []; self.error=error
     async def close(self): return None
     async def get_dashboard_models(self,**kwargs):
         if self.error: raise RuntimeError(self.error)
@@ -23,12 +23,28 @@ class FakeClient:
     async def get_latest_usage_model(self,**kwargs):
         if self.error: raise RuntimeError(self.error)
         return self.latest
+    async def get_recent_usage(self,**kwargs):
+        if self.error: raise RuntimeError(self.error)
+        return self.usage
 
 
 def cfg(slug): return ProviderConfig(slug=slug,name=slug,base_url=f"https://{slug}.test/api/v1",dashboard_url=f"https://{slug}.test/dashboard",currency_label="credits",cost_group=slug)
 def make_snapshot(provider): return AccountSnapshot(provider=provider,provider_name=provider,currency_label="credits",collected_at=datetime.now(timezone.utc).isoformat())
 def model(provider,name,tokens): return ModelUsageStat(provider=provider,provider_name=provider,model=name,requests=1,total_tokens=tokens,actual_cost=1.0,standard_cost=2.0,cost_group=provider,currency_label="credits")
-def latest(provider,model_name,created_at): return UsageRecord(provider=provider,provider_name=provider,id=1,created_at=created_at,api_key_name=None,model=model_name,reasoning_effort=None,endpoint=None,request_type=None,billing_mode=None,input_tokens=None,output_tokens=None,cache_read_tokens=None,cache_creation_tokens=None,actual_cost=None,total_cost=None,first_token_ms=None,duration_ms=None)
+def latest(provider,model_name,created_at,group=None): return UsageRecord(provider=provider,provider_name=provider,id=1,created_at=created_at,api_key_name=None,model=model_name,reasoning_effort=None,endpoint=None,request_type=None,billing_mode=None,input_tokens=None,output_tokens=None,cache_read_tokens=None,cache_creation_tokens=None,actual_cost=None,total_cost=None,first_token_ms=None,duration_ms=None,group=group)
+
+
+@pytest.mark.asyncio
+async def test_recent_usage_merges_orders_limits_and_injects_cost_groups(tmp_path):
+    providers=(cfg("uuapi"),cfg("yundu"),cfg("mytokk")); clients={
+        "uuapi":FakeClient(usage=[latest("uuapi","alpha","2026-08-27T08:00:00+08:00","XAI Grok-build")]),
+        "yundu":FakeClient(usage=[latest("yundu","beta","2026-08-27T09:00:00+08:00")]),
+        "mytokk":FakeClient(usage=[latest("mytokk","gamma","2026-08-27T07:00:00+08:00")]),
+    }; service=DashboardService(SnapshotStore(tmp_path/"usage.db"),FakeAuthManager(),clients=clients,providers=providers)
+    rows=await service.recent_usage(limit=2); await service.close()
+    assert [row["provider"] for row in rows]==["yundu","uuapi"]
+    assert rows[1]["group"]=="XAI Grok-build"
+    assert [row["cost_group"] for row in rows]==["yundu","uuapi"]
 
 
 @pytest.mark.asyncio

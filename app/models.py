@@ -74,6 +74,7 @@ class UsageRecord:
     total_cost: float | None
     first_token_ms: float | None
     duration_ms: float | None
+    group: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

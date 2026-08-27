@@ -130,6 +130,8 @@ class UsageProviderClient:
 
     def _parse_usage_record(self, item: dict[str, Any]) -> UsageRecord:
         api_key = item.get("api_key") if isinstance(item.get("api_key"), dict) else {}
+        raw_group = item.get("group")
+        group = raw_group.get("name") if isinstance(raw_group, dict) else raw_group if isinstance(raw_group, str) else None
         return UsageRecord(
             provider=self.config.slug, provider_name=self.config.name, id=item.get("id"), created_at=item.get("created_at"),
             api_key_name=api_key.get("name"), model=item.get("model"), reasoning_effort=item.get("reasoning_effort"),
@@ -138,6 +140,7 @@ class UsageProviderClient:
             cache_read_tokens=_integer(item.get("cache_read_tokens")), cache_creation_tokens=_integer(item.get("cache_creation_tokens")),
             actual_cost=_number(item.get("actual_cost")), total_cost=_number(item.get("total_cost")),
             first_token_ms=_number(item.get("first_token_ms")), duration_ms=_number(item.get("duration_ms")),
+            group=group,
         )
 
     async def get_recent_usage(self, *, limit: int = 20, start_date: str | None = None, end_date: str | None = None, filters: dict[str, Any] | None = None) -> list[UsageRecord]:

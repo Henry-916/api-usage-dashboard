@@ -34,10 +34,10 @@ async def test_snapshot_and_usage_parsing():
         assert request.headers["Authorization"]=="Bearer secret"; assert request.headers["X-Device-ID"]=="device-123"
         if request.url.path.endswith("/auth/me"): return httpx.Response(200,json={"data":{"balance":12.5}})
         if request.url.path.endswith("/usage/dashboard/stats"): return httpx.Response(200,json={"data":{"today_actual_cost":1.25,"today_requests":7,"today_tokens":3210,"rpm":2,"tpm":1200}})
-        if request.url.path.endswith("/usage"): return httpx.Response(200,json={"data":{"items":[{"id":1,"created_at":"2026-08-27T00:00:00+08:00","api_key":{"name":"coding"},"model":"gpt-test","reasoning_effort":"high","input_tokens":100,"output_tokens":20,"cache_read_tokens":30,"actual_cost":0.01,"duration_ms":900}],"total":1}})
+        if request.url.path.endswith("/usage"): return httpx.Response(200,json={"data":{"items":[{"id":1,"created_at":"2026-08-27T00:00:00+08:00","api_key":{"name":"coding"},"group":{"name":"XAI Grok-build"},"model":"gpt-test","reasoning_effort":"high","input_tokens":100,"output_tokens":20,"cache_read_tokens":30,"cache_creation_tokens":40,"actual_cost":0.01,"total_cost":0.02,"first_token_ms":450.5,"duration_ms":900}],"total":1}})
         return httpx.Response(404)
     client=UsageProviderClient(config(device=True),auth,transport=httpx.MockTransport(handler)); snapshot=await client.get_snapshot(); records=await client.get_recent_usage(limit=5); await client.close()
-    assert snapshot.balance==12.5; assert snapshot.today_actual_cost==1.25; assert records[0].reasoning_effort=="high"
+    assert snapshot.balance==12.5; assert snapshot.today_actual_cost==1.25; assert records[0].group=="XAI Grok-build"; assert records[0].reasoning_effort=="high"; assert records[0].cache_creation_tokens==40; assert records[0].actual_cost==0.01; assert records[0].first_token_ms==450.5; assert records[0].duration_ms==900
 
 
 @pytest.mark.asyncio
