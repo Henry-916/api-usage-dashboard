@@ -1,34 +1,58 @@
-from datetime import datetime, timezone
-
+from datetime import datetime,timezone
 import pytest
-
+import app.service as service_module
+from app.config import ProviderConfig
 from app.db import SnapshotStore
-from app.models import AccountSnapshot
-from app.service import DashboardService
+from app.models import AccountSnapshot,ModelUsageStat,UsageRecord
+from app.service import AnalyticsUnavailable,DashboardService,build_analytics_range
 
 
 class FakeAuthManager:
-    def status(self):
-        return []
+    def status(self): return []
 
 
-def make_snapshot(provider: str) -> AccountSnapshot:
-    return AccountSnapshot(
-        provider=provider,
-        provider_name=provider,
-        currency_label="credits",
-        collected_at=datetime.now(timezone.utc).isoformat(),
-    )
+class FakeClient:
+    def __init__(self,*,models=None,trend=None,latest=None,error=None): self.models=models or []; self.trend=trend or []; self.latest=latest; self.error=error
+    async def close(self): return None
+    async def get_dashboard_models(self,**kwargs):
+        if self.error: raise RuntimeError(self.error)
+        return self.models
+    async def get_token_trend(self,**kwargs):
+        if self.error: raise RuntimeError(self.error)
+        return self.trend
+    async def get_latest_usage_model(self,**kwargs):
+        if self.error: raise RuntimeError(self.error)
+        return self.latest
+
+
+def cfg(slug): return ProviderConfig(slug=slug,name=slug,base_url=f"https://{slug}.test/api/v1",dashboard_url=f"https://{slug}.test/dashboard",currency_label="credits",cost_group=slug)
+def make_snapshot(provider): return AccountSnapshot(provider=provider,provider_name=provider,currency_label="credits",collected_at=datetime.now(timezone.utc).isoformat())
+def model(provider,name,tokens): return ModelUsageStat(provider=provider,provider_name=provider,model=name,requests=1,total_tokens=tokens,actual_cost=1.0,standard_cost=2.0,cost_group=provider,currency_label="credits")
+def latest(provider,model_name,created_at): return UsageRecord(provider=provider,provider_name=provider,id=1,created_at=created_at,api_key_name=None,model=model_name,reasoning_effort=None,endpoint=None,request_type=None,billing_mode=None,input_tokens=None,output_tokens=None,cache_read_tokens=None,cache_creation_tokens=None,actual_cost=None,total_cost=None,first_token_ms=None,duration_ms=None)
 
 
 @pytest.mark.asyncio
 async def test_dashboard_orders_existing_snapshots_by_configured_provider_order(tmp_path):
-    store = SnapshotStore(tmp_path / "usage.db")
-    await store.init()
-    await store.save_many([make_snapshot("mytokk"), make_snapshot("uuapi"), make_snapshot("yundu")])
+    providers=(cfg("uuapi"),cfg("yundu"),cfg("mytokk")); store=SnapshotStore(tmp_path/"usage.db"); await store.init(); await store.save_many([make_snapshot("mytokk"),make_snapshot("uuapi"),make_snapshot("yundu")]); service=DashboardService(store,FakeAuthManager(),clients={item.slug:FakeClient() for item in providers},providers=providers); rows=await service.dashboard(); await service.close(); assert [row["provider"] for row in rows]==["uuapi","yundu","mytokk"]
 
-    service = DashboardService(store, FakeAuthManager())
-    rows = await service.dashboard()
-    await service.close()
 
-    assert [row["provider"] for row in rows] == ["uuapi", "yundu", "mytokk"]
+@pytest.mark.asyncio
+async def test_models_partial_result_preserves_provider_errors_and_uses_latest_model(tmp_path,monkeypatch):
+    monkeypatch.setattr(service_module,"DEFAULT_TREND_MODEL",None); providers=(cfg("uuapi"),cfg("yundu"),cfg("mytokk")); clients={"uuapi":FakeClient(models=[model("uuapi","alpha",100)],latest=latest("uuapi","alpha","2026-08-27T08:00:00+08:00")),"yundu":FakeClient(error="login required"),"mytokk":FakeClient(models=[model("mytokk","beta",500)],latest=latest("mytokk","beta","2026-08-27T09:00:00+08:00"))}; service=DashboardService(SnapshotStore(tmp_path/"usage.db"),FakeAuthManager(),clients=clients,providers=providers); response=await service.analytics_models(); await service.close(); assert response["partial"] is True; assert response["recommended_model"]=="beta"; assert {item["model"] for item in response["items"]}=={"alpha","beta"}; status={item["slug"]:item for item in response["providers"]}; assert status["yundu"]=={"slug":"yundu","ok":False,"error":"login required"}
+
+
+@pytest.mark.asyncio
+async def test_all_providers_failed_is_not_empty_success(tmp_path):
+    providers=(cfg("uuapi"),cfg("yundu"),cfg("mytokk")); service=DashboardService(SnapshotStore(tmp_path/"usage.db"),FakeAuthManager(),clients={item.slug:FakeClient(error="boom") for item in providers},providers=providers)
+    with pytest.raises(AnalyticsUnavailable) as exc: await service.analytics_models()
+    await service.close(); assert exc.value.payload["items"]==[]; assert exc.value.payload["partial"] is True; assert all(not item["ok"] for item in exc.value.payload["providers"])
+
+
+@pytest.mark.asyncio
+async def test_empty_trend_is_success_but_one_provider_failure_is_partial(tmp_path):
+    providers=(cfg("uuapi"),cfg("yundu"),cfg("mytokk")); clients={"uuapi":FakeClient(trend=[]),"yundu":FakeClient(error="bad schema"),"mytokk":FakeClient(trend=[])}; service=DashboardService(SnapshotStore(tmp_path/"usage.db"),FakeAuthManager(),clients=clients,providers=providers); response=await service.analytics_token_trend(model="gpt-x"); await service.close(); assert response["items"]==[]; assert response["partial"] is True; assert response["model"]=="gpt-x"
+
+
+def test_build_analytics_range_uses_requested_timezone_and_rejects_invalid():
+    result=build_analytics_range("UTC"); assert result["timezone"]=="UTC"; assert result["granularity"]=="hour"; start=datetime.fromisoformat(result["start_date"]).date(); end=datetime.fromisoformat(result["end_date"]).date(); assert (end-start).days==1
+    with pytest.raises(ValueError): build_analytics_range("Mars/Olympus")

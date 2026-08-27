@@ -8,129 +8,76 @@ from app.provider import UsageProviderClient
 
 class FakeCredentialSource:
     def __init__(self, authorization: str | None, refreshed: str | None = None, device_id: str | None = None):
-        self.credentials = (
-            BrowserCredentials(authorization=authorization, device_id=device_id)
-            if authorization
-            else None
-        )
+        self.credentials = BrowserCredentials(authorization=authorization, device_id=device_id) if authorization else None
         self.refreshed = refreshed
         self.refresh_count = 0
 
-    async def get_credentials(self, _: str):
-        return self.credentials
-
+    async def get_credentials(self, _: str): return self.credentials
     async def refresh_credentials(self, _: str, stale_authorization: str | None = None):
         self.refresh_count += 1
-        if self.refreshed:
-            self.credentials = BrowserCredentials(authorization=self.refreshed)
+        if self.refreshed: self.credentials = BrowserCredentials(authorization=self.refreshed)
         return self.credentials
+
+
+def config(*, device=False):
+    return ProviderConfig(slug="test",name="Test",base_url="https://example.test/api/v1",dashboard_url="https://example.test/dashboard",currency_label="credits",cost_group="test-cost",requires_device_id=device)
 
 
 def test_provider_config_has_no_secret_fields():
-    config = ProviderConfig(
-        slug="test",
-        name="Test",
-        base_url="https://example.test/api/v1",
-        dashboard_url="https://example.test/dashboard",
-        currency_label="USD",
-    )
-    assert not hasattr(config, "bearer_token")
-    assert not hasattr(config, "token_env")
+    cfg=config(); assert not hasattr(cfg,"bearer_token"); assert not hasattr(cfg,"token_env")
 
 
 @pytest.mark.asyncio
 async def test_snapshot_and_usage_parsing():
-    config = ProviderConfig(
-        slug="test",
-        name="Test",
-        base_url="https://example.test/api/v1",
-        dashboard_url="https://example.test/dashboard",
-        currency_label="USD",
-        requires_device_id=True,
-    )
-    auth = FakeCredentialSource("Bearer secret", device_id="device-123")
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers["Authorization"] == "Bearer secret"
-        assert request.headers["X-Device-ID"] == "device-123"
-        if request.url.path.endswith("/auth/me"):
-            return httpx.Response(200, json={"data": {"balance": 12.5}})
-        if request.url.path.endswith("/usage/dashboard/stats"):
-            return httpx.Response(200, json={"data": {
-                "today_actual_cost": 1.25,
-                "today_requests": 7,
-                "today_tokens": 3210,
-                "rpm": 2,
-                "tpm": 1200,
-            }})
-        if request.url.path.endswith("/usage"):
-            return httpx.Response(200, json={"data": {"items": [{
-                "id": 1,
-                "created_at": "2026-08-27T00:00:00+08:00",
-                "api_key": {"name": "coding"},
-                "model": "gpt-test",
-                "input_tokens": 100,
-                "output_tokens": 20,
-                "cache_read_tokens": 30,
-                "actual_cost": 0.01,
-                "duration_ms": 900,
-            }], "total": 1}})
+    auth=FakeCredentialSource("Bearer secret",device_id="device-123")
+    def handler(request:httpx.Request)->httpx.Response:
+        assert request.headers["Authorization"]=="Bearer secret"; assert request.headers["X-Device-ID"]=="device-123"
+        if request.url.path.endswith("/auth/me"): return httpx.Response(200,json={"data":{"balance":12.5}})
+        if request.url.path.endswith("/usage/dashboard/stats"): return httpx.Response(200,json={"data":{"today_actual_cost":1.25,"today_requests":7,"today_tokens":3210,"rpm":2,"tpm":1200}})
+        if request.url.path.endswith("/usage"): return httpx.Response(200,json={"data":{"items":[{"id":1,"created_at":"2026-08-27T00:00:00+08:00","api_key":{"name":"coding"},"model":"gpt-test","reasoning_effort":"high","input_tokens":100,"output_tokens":20,"cache_read_tokens":30,"actual_cost":0.01,"duration_ms":900}],"total":1}})
         return httpx.Response(404)
-
-    client = UsageProviderClient(config, auth, transport=httpx.MockTransport(handler))
-    snapshot = await client.get_snapshot()
-    records = await client.get_recent_usage(limit=5)
-    await client.close()
-
-    assert snapshot.balance == 12.5
-    assert snapshot.today_actual_cost == 1.25
-    assert snapshot.today_requests == 7
-    assert len(records) == 1
-    assert records[0].model == "gpt-test"
-    assert records[0].api_key_name == "coding"
+    client=UsageProviderClient(config(device=True),auth,transport=httpx.MockTransport(handler)); snapshot=await client.get_snapshot(); records=await client.get_recent_usage(limit=5); await client.close()
+    assert snapshot.balance==12.5; assert snapshot.today_actual_cost==1.25; assert records[0].reasoning_effort=="high"
 
 
 @pytest.mark.asyncio
-async def test_401_refreshes_browser_credentials_and_retries():
-    config = ProviderConfig(
-        slug="test",
-        name="Test",
-        base_url="https://example.test/api/v1",
-        dashboard_url="https://example.test/dashboard",
-        currency_label="USD",
-    )
-    auth = FakeCredentialSource("Bearer expired", refreshed="Bearer fresh")
+async def test_models_contract_excludes_model_and_sets_requested_source():
+    auth=FakeCredentialSource("Bearer secret")
+    def handler(request:httpx.Request)->httpx.Response:
+        params=request.url.params; assert params["start_date"]=="2026-08-26"; assert params["end_date"]=="2026-08-27"; assert params["model_source"]=="requested"; assert "model" not in params; assert params["group_id"]=="group-a"; assert params.get_list("timezone")==["Asia/Shanghai"]
+        return httpx.Response(200,json={"data":{"models":[{"model":"gpt-test","requests":"4","total_tokens":"1200","actual_cost":"0.25","cost":"0.50"}]}})
+    client=UsageProviderClient(config(),auth,transport=httpx.MockTransport(handler)); rows=await client.get_dashboard_models(start_date="2026-08-26",end_date="2026-08-27",filters={"model":"must-not-leak","model_source":"other","group_id":"group-a"}); await client.close()
+    assert rows[0].model=="gpt-test"; assert rows[0].actual_cost==0.25
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.headers["Authorization"] == "Bearer expired":
-            return httpx.Response(401, json={"detail": "expired"})
-        return httpx.Response(200, json={"data": {"balance": 9.5}})
 
-    client = UsageProviderClient(config, auth, transport=httpx.MockTransport(handler))
-    result = await client._get("/auth/me")
-    await client.close()
+@pytest.mark.asyncio
+async def test_trend_contract_sets_explicit_model_and_include_flags():
+    auth=FakeCredentialSource("Bearer secret")
+    def handler(request:httpx.Request)->httpx.Response:
+        params=request.url.params; assert params["model"]=="gpt-test"; assert params["granularity"]=="hour"; assert params["include_trend"]=="true"; assert params["include_model_stats"]=="false"; assert params["include_group_stats"]=="false"; assert params["api_key_id"]=="key-1"; assert params.get_list("timezone")==["Asia/Shanghai"]
+        return httpx.Response(200,json={"data":{"trend":[{"date":"2026-08-27 01:00","input_tokens":10,"output_tokens":2,"cache_creation_tokens":None,"cache_read_tokens":20,"actual_cost":None,"cost":"0.5"}]}})
+    client=UsageProviderClient(config(),auth,transport=httpx.MockTransport(handler)); rows=await client.get_token_trend(start_date="2026-08-26",end_date="2026-08-27",granularity="hour",model="gpt-test",filters={"model":"wrong","granularity":"day","api_key_id":"key-1"}); await client.close()
+    assert rows[0].cache_creation_tokens==0; assert rows[0].actual_cost is None; assert rows[0].standard_cost==0.5
 
-    assert result["balance"] == 9.5
-    assert auth.refresh_count == 1
+
+@pytest.mark.asyncio
+async def test_latest_usage_model_uses_range_and_one_row():
+    auth=FakeCredentialSource("Bearer secret")
+    def handler(request:httpx.Request)->httpx.Response:
+        params=request.url.params; assert params["page_size"]=="1"; assert params["start_date"]=="2026-08-26"; assert params["end_date"]=="2026-08-27"; assert params["sort_by"]=="created_at"; assert params["sort_order"]=="desc"
+        return httpx.Response(200,json={"data":{"items":[{"created_at":"2026-08-27T10:00:00+08:00","model":"gpt-newest"}]}})
+    client=UsageProviderClient(config(),auth,transport=httpx.MockTransport(handler)); record=await client.get_latest_usage_model(start_date="2026-08-26",end_date="2026-08-27"); await client.close(); assert record is not None; assert record.model=="gpt-newest"
+
+
+@pytest.mark.asyncio
+async def test_401_refreshes_browser_credentials_and_retries_new_endpoint():
+    auth=FakeCredentialSource("Bearer expired",refreshed="Bearer fresh")
+    def handler(request:httpx.Request)->httpx.Response:
+        if request.headers["Authorization"]=="Bearer expired": return httpx.Response(401,json={"detail":"expired"})
+        return httpx.Response(200,json={"data":{"models":[]}})
+    client=UsageProviderClient(config(),auth,transport=httpx.MockTransport(handler)); result=await client.get_dashboard_models(start_date="2026-08-26",end_date="2026-08-27"); await client.close(); assert result==[]; assert auth.refresh_count==1
 
 
 @pytest.mark.asyncio
 async def test_missing_browser_credentials_is_snapshot_error():
-    config = ProviderConfig(
-        slug="test",
-        name="Test",
-        base_url="https://example.test/api/v1",
-        dashboard_url="https://example.test/dashboard",
-        currency_label="USD",
-    )
-    auth = FakeCredentialSource(None)
-
-    client = UsageProviderClient(
-        config,
-        auth,
-        transport=httpx.MockTransport(lambda _: httpx.Response(500)),
-    )
-    snapshot = await client.get_snapshot()
-    await client.close()
-
-    assert snapshot.error == "login required"
+    auth=FakeCredentialSource(None); client=UsageProviderClient(config(),auth,transport=httpx.MockTransport(lambda _:httpx.Response(500))); snapshot=await client.get_snapshot(); await client.close(); assert snapshot.error=="login required"

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Local FastAPI dashboard for UU API, 云渡, and MyTokk. Single Python package (`app/`), static frontend in `app/static/`, tests in `tests/`. Python `>=3.11`. No lint, formatter, typecheck, lockfile, or CI is configured.
+Local FastAPI dashboard for UU API, 云渡, and MyTokk. Python `>=3.11`, static frontend in `app/static/`, tests in `tests/`.
 
 ## Commands
 
@@ -12,31 +12,32 @@ python -m playwright install chromium
 Copy-Item .env.example .env
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8765 --reload
 pytest
-pytest tests/test_provider.py
-pytest tests/test_provider.py::test_snapshot_and_usage_parsing
+python scripts/probe_analytics_contract.py
 ```
-
-Runtime install without tests: `python -m pip install -e .`. Playwright Chromium is required to run the app, not the current unit tests.
 
 ## Layout
 
-- `app.main:app` — ASGI entry, lifespan, `/static`, API routes
-- `app.config` — `.env` via `python-dotenv`; provider URLs/slugs live here
-- `app.browser_auth` — persistent Chromium on a dedicated Proactor thread; captures `Authorization` / `X-Device-ID` into process memory
-- `app.provider` — shared adapter for `/auth/me`, `/usage/dashboard/stats`, `/usage`; 401/403 refresh-and-retry once
-- `app.service` — concurrent refresh, snapshot save, usage aggregation
-- `app.db` — SQLite snapshots only (`data/usage.db`)
+- `app.main:app` — ASGI entry and local API routes
+- `app.config` — provider URLs, timezone, cost groups and browser settings
+- `app.browser_auth` — persistent Chromium on a dedicated Proactor thread; captures `Authorization` / `X-Device-ID` in memory
+- `app.provider` — single-provider HTTP adapter and response parsing
+- `app.analytics` — pure aggregation functions only; no HTTP/FastAPI/SQLite/global provider access
+- `app.service` — provider concurrency, partial failure envelopes, timezone range and default-model selection
+- `app.db` — SQLite account snapshots only
+- `app/static/charts.js` — Chart.js lifecycle/configuration
+- `app/static/app.js` — independent UI module loading and request lifecycle
+- `scripts/probe_analytics_contract.py` — safe read-only runtime probe for the three upstream analytics contracts
 
-Providers (`uuapi`, `yundu`, `mytokk`) share one adapter. MyTokk also needs `X-Device-ID` captured from browser traffic.
+## Analytics contracts
+
+`/usage/dashboard/models` sets `model_source=requested` and does not forward the selected model. `/usage/dashboard/snapshot-v2` sends a concrete `model`, `granularity`, `include_trend=true`, `include_model_stats=false`, `include_group_stats=false`.
+
+At least one successful provider returns HTTP 200 with `partial`; all providers failing returns 503. Token/request counts may be summed across providers. Costs may only be summed inside the same explicit `cost_group`; missing costs remain `null`. Cache hit rate is calculated after aggregation: `cache_read / (input + cache_read + cache_creation) * 100`.
 
 ## Auth and data
 
-Do not put Bearer tokens, passwords, or cookies in `.env`, SQLite, or logs. Credentials stay in memory; website sessions live in `data/browser-profile/` (gitignored, treat as secret). First login requires `BROWSER_HEADLESS=false`. Bind to `127.0.0.1` only.
+Never put Bearer tokens, passwords, cookies, device IDs or browser-session material in `.env`, SQLite, logs, tests, fixtures or reports. `data/browser-profile/` is gitignored and sensitive. Bind to `127.0.0.1` only. On Windows, keep Playwright on the dedicated Proactor loop in `app.browser_auth`.
 
-Startup initializes SQLite, starts Playwright, optionally opens all three dashboards, refreshes once, then collects on `COLLECT_INTERVAL_SECONDS` (default 600, floor 60). Default timezone is `Asia/Shanghai`.
+## Frontend
 
-On Windows, `uvicorn --reload` uses `SelectorEventLoop`, which cannot spawn Playwright's driver. Do not call `async_playwright()` on the ASGI loop; keep Playwright on the dedicated thread in `app.browser_auth`.
-
-## Tests
-
-`tests/test_provider.py` uses `httpx.MockTransport` and fake credentials. It does not hit real providers or need a browser/login. There is no integration suite.
+Analytics modules load independently. Do not restore a single `Promise.all()` that makes one failed module blank the whole page. Model changes request trend only. The 60-second lightweight poll must not poll models/trend. Abort stale trend requests before applying a newer model selection.
