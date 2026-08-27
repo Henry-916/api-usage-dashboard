@@ -1,144 +1,34 @@
-const cards = document.querySelector('#cards');
-const authPanel = document.querySelector('#authPanel');
-const usageBody = document.querySelector('#usageBody');
-const refreshBtn = document.querySelector('#refreshBtn');
-const updatedAt = document.querySelector('#updatedAt');
-const notice = document.querySelector('#notice');
+'use strict';
 
-const fmtNum = (value) => value == null ? '—' : new Intl.NumberFormat('zh-CN').format(value);
-const fmtMoney = (value, label) => value == null ? '—' : `${Number(value).toFixed(4)} ${label || ''}`.trim();
-const fmtTime = (value) => {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN', { hour12: false });
-};
-const esc = (value) => String(value ?? '—').replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
-
-function renderAuth(items) {
-  authPanel.innerHTML = items.map(item => {
-    const ready = item.authenticated && (!item.requires_device_id || item.device_id_captured);
-    const detail = ready
-      ? `已捕获登录态${item.captured_at ? ` · ${esc(fmtTime(item.captured_at))}` : ''}`
-      : item.authenticated
-        ? '已捕获 Bearer，但缺少设备标识'
-        : '需要在本地浏览器登录';
-    return `
-      <article class="auth-row">
-        <div class="auth-copy">
-          <span class="status ${ready ? '' : 'bad'}"></span>
-          <div><strong>${esc(item.name)}</strong><span>${detail}</span></div>
-        </div>
-        <button class="secondary login-btn" data-provider="${esc(item.slug)}">${ready ? '打开后台' : '登录'}</button>
-      </article>`;
-  }).join('');
-
-  document.querySelectorAll('.login-btn').forEach(button => {
-    button.addEventListener('click', async () => {
-      button.disabled = true;
-      const provider = button.dataset.provider;
-      try {
-        await getJSON(`/api/auth/open/${encodeURIComponent(provider)}`, { method: 'POST' });
-        notice.textContent = '浏览器已切到对应站点。完成登录后，网页会自动捕获新的登录态；再点“刷新数据”即可。';
-        notice.classList.remove('hidden');
-        setTimeout(load, 2500);
-      } catch (error) {
-        notice.textContent = `打开登录页失败：${error.message}`;
-        notice.classList.remove('hidden');
-      } finally {
-        button.disabled = false;
-      }
-    });
-  });
-}
-
-function renderCards(items) {
-  cards.innerHTML = items.map(item => {
-    const cost = item.today_actual_cost ?? item.today_cost;
-    const hasError = Boolean(item.error);
-    return `
-      <article class="card">
-        <div class="card-top">
-          <div><p class="eyebrow">${esc(item.provider)}</p><h2>${esc(item.provider_name)}</h2></div>
-          <span class="status ${hasError ? 'bad' : ''}"></span>
-        </div>
-        <div class="balance">${fmtMoney(item.balance, item.currency_label)}</div>
-        <div class="muted">当前余额</div>
-        <div class="metric-grid">
-          <div class="metric"><span>今日消费</span><strong>${fmtMoney(cost, item.currency_label)}</strong></div>
-          <div class="metric"><span>今日请求</span><strong>${fmtNum(item.today_requests)}</strong></div>
-          <div class="metric"><span>RPM / TPM</span><strong>${fmtNum(item.rpm)} / ${fmtNum(item.tpm)}</strong></div>
-          <div class="metric"><span>今日 Token</span><strong>${fmtNum(item.today_tokens)}</strong></div>
-        </div>
-        ${hasError ? `<div class="error">${esc(item.error)}</div>` : ''}
-      </article>`;
-  }).join('');
-}
-
-function renderUsage(items) {
-  if (!items.length) {
-    usageBody.innerHTML = '<tr><td colspan="9" class="muted">暂无数据；首次使用请在上方完成三站登录。</td></tr>';
-    return;
-  }
-  usageBody.innerHTML = items.map(item => {
-    const cache = (item.cache_read_tokens || 0) + (item.cache_creation_tokens || 0);
-    return `
-      <tr>
-        <td>${esc(fmtTime(item.created_at))}</td>
-        <td>${esc(item.provider_name)}</td>
-        <td class="model">${esc(item.model)}</td>
-        <td>${esc(item.api_key_name)}</td>
-        <td>${fmtNum(item.input_tokens)}</td>
-        <td>${fmtNum(item.output_tokens)}</td>
-        <td>${fmtNum(cache)}</td>
-        <td>${item.actual_cost == null ? '—' : Number(item.actual_cost).toFixed(5)}</td>
-        <td>${item.duration_ms == null ? '—' : `${Math.round(item.duration_ms)} ms`}</td>
-      </tr>`;
-  }).join('');
-}
-
-async function getJSON(url, options) {
-  const response = await fetch(url, options);
-  if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
-  return response.json();
-}
-
-async function load() {
-  try {
-    const [dashboard, usage, providers] = await Promise.all([
-      getJSON('/api/dashboard'), getJSON('/api/usage?limit=50'), getJSON('/api/providers')
-    ]);
-    renderCards(dashboard);
-    renderUsage(usage);
-    renderAuth(providers);
-    updatedAt.textContent = `更新：${new Date().toLocaleTimeString('zh-CN', {hour12: false})}`;
-
-    const missing = providers.filter(p => !p.authenticated).map(p => p.name);
-    if (missing.length) {
-      notice.textContent = `等待登录：${missing.join('、')}。点击“登录”，在程序打开的本地 Chromium 中完成登录即可，不需要复制 Bearer Token。`;
-      notice.classList.remove('hidden');
-    } else if (!notice.textContent.includes('浏览器已切到')) {
-      notice.classList.add('hidden');
-    }
-  } catch (error) {
-    notice.textContent = `加载失败：${error.message}`;
-    notice.classList.remove('hidden');
-  }
-}
-
-refreshBtn.addEventListener('click', async () => {
-  refreshBtn.disabled = true;
-  refreshBtn.textContent = '刷新中…';
-  try {
-    await getJSON('/api/refresh', { method: 'POST' });
-    await load();
-  } catch (error) {
-    notice.textContent = `刷新失败：${error.message}`;
-    notice.classList.remove('hidden');
-  } finally {
-    refreshBtn.disabled = false;
-    refreshBtn.textContent = '刷新数据';
-  }
-});
-
-load();
-setInterval(load, 60_000);
+const cards=document.querySelector('#cards'),authPanel=document.querySelector('#authPanel'),usageBody=document.querySelector('#usageBody'),modelBody=document.querySelector('#modelBody'),refreshBtn=document.querySelector('#refreshBtn'),updatedAt=document.querySelector('#updatedAt'),notice=document.querySelector('#notice'),modelError=document.querySelector('#modelError'),trendError=document.querySelector('#trendError'),usageError=document.querySelector('#usageError'),modelRange=document.querySelector('#modelRange'),trendRange=document.querySelector('#trendRange'),modelSelect=document.querySelector('#modelSelect'),modeTokenBtn=document.querySelector('#modeTokenBtn'),modeCostBtn=document.querySelector('#modeCostBtn'),modelEmpty=document.querySelector('#modelEmpty'),trendEmpty=document.querySelector('#trendEmpty'),modelCanvas=document.querySelector('#modelChart'),trendCanvas=document.querySelector('#trendChart');
+const state={modelResponse:null,modelMode:'token',selectedModel:null,trendController:null,trendSequence:0};
+const STORAGE_MODEL_KEY='api-usage-dashboard.selected-trend-model';
+const isFiniteNumber=value=>value!==null&&value!==''&&Number.isFinite(Number(value));
+const fmtNum=value=>isFiniteNumber(value)?new Intl.NumberFormat('zh-CN').format(Number(value)):'—';
+const fmtCompact=value=>{if(!isFiniteNumber(value))return'—';const n=Number(value),a=Math.abs(n);if(a>=1e9)return`${(n/1e9).toFixed(2)}B`;if(a>=1e6)return`${(n/1e6).toFixed(2)}M`;if(a>=1e3)return`${(n/1e3).toFixed(2)}K`;return new Intl.NumberFormat('zh-CN').format(n);};
+const fmtMoney=(value,label)=>isFiniteNumber(value)?`${Number(value).toFixed(4)} ${label||''}`.trim():'—';
+const fmtTime=value=>{if(!value)return'—';const d=new Date(value);return Number.isNaN(d.getTime())?String(value):d.toLocaleString('zh-CN',{hour12:false});};
+const esc=value=>String(value??'—').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+function setModuleMessage(element,text='',kind='error'){element.textContent=text;element.classList.toggle('hidden',!text);element.classList.toggle('warning',Boolean(text)&&kind==='warning');}
+function providerWarning(response){const failed=(response?.providers||[]).filter(item=>!item.ok);return failed.length?`部分站点不可用：${failed.map(item=>`${item.slug}（${item.error||'unknown'}）`).join('、')}`:'';}
+function fmtRange(range){return range?`${range.start_date} 00:00 → ${range.end_date} 当前 · ${range.timezone||''}`:'';}
+function fmtReasoning(value){const raw=String(value??'').trim();if(!raw)return'—';return({low:'低',medium:'中',high:'高',xhigh:'极高'})[raw.toLowerCase()]||raw;}
+async function getJSON(url,options={}){const response=await fetch(url,options);let data=null;try{data=await response.json();}catch(_){data=null;}if(!response.ok){const failed=Array.isArray(data?.providers)?data.providers.filter(item=>!item.ok).map(item=>`${item.slug}: ${item.error||'failed'}`).join('; '):'';const detail=failed||data?.detail||`${response.status} ${response.statusText}`;throw new Error(typeof detail==='string'?detail:JSON.stringify(detail));}return data;}
+function renderAuth(items){authPanel.innerHTML=items.map(item=>{const ready=item.authenticated&&(!item.requires_device_id||item.device_id_captured);const detail=ready?`已捕获登录态${item.captured_at?` · ${esc(fmtTime(item.captured_at))}`:''}`:item.authenticated?'已捕获 Bearer，但缺少设备标识':'需要在本地浏览器登录';return`<article class="auth-row"><div class="auth-copy"><span class="status ${ready?'':'bad'}"></span><div><strong>${esc(item.name)}</strong><span>${detail}</span></div></div><button class="secondary login-btn" data-provider="${esc(item.slug)}">${ready?'打开后台':'登录'}</button></article>`;}).join('');document.querySelectorAll('.login-btn').forEach(button=>button.addEventListener('click',async()=>{button.disabled=true;try{await getJSON(`/api/auth/open/${encodeURIComponent(button.dataset.provider)}`,{method:'POST'});notice.textContent='浏览器已切到对应站点。完成登录后，网页会自动捕获新的登录态；再点“刷新数据”即可。';notice.classList.remove('hidden');setTimeout(loadProviderStatus,2500);}catch(error){notice.textContent=`打开登录页失败：${error.message}`;notice.classList.remove('hidden');}finally{button.disabled=false;}}));}
+async function loadProviderStatus(){try{const providers=await getJSON('/api/providers');renderAuth(providers);const missing=providers.filter(item=>!item.authenticated||(item.requires_device_id&&!item.device_id_captured));if(missing.length){notice.textContent=`等待登录：${missing.map(item=>item.name).join('、')}。点击“登录”，在本地 Chromium 中完成登录即可。`;notice.classList.remove('hidden');}else if(!notice.textContent.includes('浏览器已切到'))notice.classList.add('hidden');}catch(error){notice.textContent=`登录状态加载失败：${error.message}`;notice.classList.remove('hidden');}}
+function renderCards(items){cards.innerHTML=items.map(item=>{const cost=item.today_actual_cost??item.today_cost,hasError=Boolean(item.error);return`<article class="card"><div class="card-top"><div><p class="eyebrow">${esc(item.provider)}</p><h2>${esc(item.provider_name)}</h2></div><span class="status ${hasError?'bad':''}"></span></div><div class="balance">${fmtMoney(item.balance,item.currency_label)}</div><div class="muted">当前余额</div><div class="metric-grid"><div class="metric"><span>今日消费</span><strong>${fmtMoney(cost,item.currency_label)}</strong></div><div class="metric"><span>今日请求</span><strong>${fmtNum(item.today_requests)}</strong></div><div class="metric"><span>RPM / TPM</span><strong>${fmtNum(item.rpm)} / ${fmtNum(item.tpm)}</strong></div><div class="metric"><span>今日 Token</span><strong>${fmtCompact(item.today_tokens)}</strong></div></div>${hasError?`<div class="error">${esc(item.error)}</div>`:''}</article>`;}).join('');}
+async function loadAccountCards(){try{renderCards(await getJSON('/api/dashboard'));}catch(error){notice.textContent=`账户卡片加载失败：${error.message}`;notice.classList.remove('hidden');}}
+function renderUsage(items){if(!items.length){usageBody.innerHTML='<tr><td colspan="9" class="muted">暂无调用数据。</td></tr>';return;}usageBody.innerHTML=items.map(item=>{const cache=(Number(item.cache_read_tokens)||0)+(Number(item.cache_creation_tokens)||0),cost=isFiniteNumber(item.actual_cost)?`${Number(item.actual_cost).toFixed(5)} ${item.currency_label||''}`.trim():'—',duration=isFiniteNumber(item.duration_ms)?`${Math.round(Number(item.duration_ms))} ms`:'—';return`<tr><td>${esc(fmtTime(item.created_at))}</td><td>${esc(item.provider_name)}</td><td class="model">${esc(item.model)}</td><td><span class="effort">${esc(fmtReasoning(item.reasoning_effort))}</span></td><td>${fmtNum(item.input_tokens)}</td><td>${fmtNum(item.output_tokens)}</td><td>${fmtNum(cache)}</td><td>${esc(cost)}</td><td>${esc(duration)}</td></tr>`;}).join('');}
+async function loadRecentUsage(){try{renderUsage(await getJSON('/api/usage?limit=50'));setModuleMessage(usageError);updatedAt.textContent=`更新：${new Date().toLocaleTimeString('zh-CN',{hour12:false})}`;}catch(error){setModuleMessage(usageError,`最近调用加载失败：${error.message}`);}}
+function formatCostGroups(costs,key){if(!Array.isArray(costs)||!costs.length)return'—';return costs.map(cost=>{const value=cost?.[key],labels=Array.isArray(cost.labels)&&cost.labels.length?` ${cost.labels.join('/')}`:'',text=isFiniteNumber(value)?`${Number(value).toFixed(5)}${labels}`:'—';return`<span class="cost-line"><small>${esc(cost.group)}</small>${esc(text)}</span>`;}).join('');}
+function renderModelTable(items){if(!items.length){modelBody.innerHTML='<tr><td colspan="5" class="muted">暂无模型用量数据。</td></tr>';return;}modelBody.innerHTML=items.map(item=>`<tr><td class="model">${esc(item.model)}</td><td>${fmtNum(item.requests)}</td><td>${fmtCompact(item.total_tokens)}</td><td>${formatCostGroups(item.costs,'actual')}</td><td>${formatCostGroups(item.costs,'standard')}</td></tr>`).join('');}
+function renderModelChart(){const response=state.modelResponse;if(!response)return;const rendered=window.DashboardCharts.renderModelDistribution(modelCanvas,response.items||[],state.modelMode);modelEmpty.classList.toggle('hidden',rendered);}
+function updateModelModeControls(){const comparable=Boolean(state.modelResponse?.cost_capability?.comparable);modeCostBtn.disabled=!comparable;modeCostBtn.title=comparable?'':'多个站点的成本单位尚未确认可直接比较';if(!comparable&&state.modelMode==='cost')state.modelMode='token';modeTokenBtn.classList.toggle('active',state.modelMode==='token');modeCostBtn.classList.toggle('active',state.modelMode==='cost');}
+function chooseModel(response){const available=new Set((response.items||[]).map(item=>item.model)),stored=localStorage.getItem(STORAGE_MODEL_KEY);if(stored&&available.has(stored))return stored;if(stored)localStorage.removeItem(STORAGE_MODEL_KEY);if(response.recommended_model&&available.has(response.recommended_model))return response.recommended_model;return response.items?.[0]?.model||null;}
+function renderModelSelect(items,selected){modelSelect.innerHTML=items.map(item=>`<option value="${esc(item.model)}">${esc(item.model)}</option>`).join('');modelSelect.disabled=!items.length;if(selected)modelSelect.value=selected;}
+async function loadModels({loadTrendAfter=true}={}){try{const response=await getJSON('/api/analytics/models');state.modelResponse=response;modelRange.textContent=fmtRange(response.range);renderModelTable(response.items||[]);updateModelModeControls();renderModelChart();const warning=response.partial?providerWarning(response):'';setModuleMessage(modelError,warning,warning?'warning':'error');const selected=chooseModel(response);state.selectedModel=selected;renderModelSelect(response.items||[],selected);if(selected)localStorage.setItem(STORAGE_MODEL_KEY,selected);if(loadTrendAfter&&selected)await loadTrend(selected);if(!selected){window.DashboardCharts.destroyTrend();trendEmpty.classList.remove('hidden');trendRange.textContent='';}}catch(error){setModuleMessage(modelError,`模型分布加载失败：${error.message}`);}}
+async function loadTrend(model){if(!model)return;if(state.trendController)state.trendController.abort();const controller=new AbortController();state.trendController=controller;const sequence=++state.trendSequence;try{const response=await getJSON(`/api/analytics/token-trend?model=${encodeURIComponent(model)}`,{signal:controller.signal});if(sequence!==state.trendSequence)return;trendRange.textContent=fmtRange(response.range);const warning=response.partial?providerWarning(response):'';setModuleMessage(trendError,warning,warning?'warning':'error');const rendered=window.DashboardCharts.renderTokenTrend(trendCanvas,response.items||[]);trendEmpty.classList.toggle('hidden',rendered);}catch(error){if(error.name==='AbortError'||sequence!==state.trendSequence)return;setModuleMessage(trendError,`Token 趋势加载失败：${error.message}`);}}
+modeTokenBtn.addEventListener('click',()=>{state.modelMode='token';updateModelModeControls();renderModelChart();});modeCostBtn.addEventListener('click',()=>{if(modeCostBtn.disabled)return;state.modelMode='cost';updateModelModeControls();renderModelChart();});modelSelect.addEventListener('change',()=>{const model=modelSelect.value;state.selectedModel=model;if(model)localStorage.setItem(STORAGE_MODEL_KEY,model);loadTrend(model);});
+async function initialLoad(){await Promise.allSettled([loadProviderStatus(),loadAccountCards(),loadRecentUsage(),loadModels()]);}
+refreshBtn.addEventListener('click',async()=>{refreshBtn.disabled=true;refreshBtn.textContent='刷新中…';try{try{await getJSON('/api/refresh',{method:'POST'});}catch(error){notice.textContent=`账户快照刷新失败：${error.message}`;notice.classList.remove('hidden');}await Promise.allSettled([loadProviderStatus(),loadAccountCards(),loadRecentUsage(),loadModels()]);}finally{refreshBtn.disabled=false;refreshBtn.textContent='刷新数据';}});
+initialLoad();setInterval(()=>{Promise.allSettled([loadProviderStatus(),loadAccountCards(),loadRecentUsage()]);},60_000);

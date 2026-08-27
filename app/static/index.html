@@ -16,32 +16,46 @@
       </div>
       <button id="refreshBtn" class="primary">刷新数据</button>
     </header>
-
     <section id="notice" class="notice hidden"></section>
     <section id="authPanel" class="auth-panel"></section>
     <section id="cards" class="cards"></section>
 
-    <section class="panel">
-      <div class="section-head">
-        <div>
-          <p class="eyebrow">RECENT</p>
-          <h2>最近调用</h2>
+    <section class="panel analytics-panel">
+      <div class="section-head analytics-head">
+        <div><p class="eyebrow">MODEL MIX</p><h2>模型分布</h2><span id="modelRange" class="muted small"></span></div>
+        <div class="segmented" aria-label="模型分布指标">
+          <button id="modeTokenBtn" class="segment active" type="button">按 Token</button>
+          <button id="modeCostBtn" class="segment" type="button">按实际消费</button>
         </div>
-        <span id="updatedAt" class="muted"></span>
       </div>
+      <div id="modelError" class="module-message hidden"></div>
+      <div class="model-distribution-grid">
+        <div class="chart-box doughnut-box"><canvas id="modelChart" aria-label="模型分布图"></canvas><div id="modelEmpty" class="chart-empty hidden">暂无模型用量数据</div></div>
+        <div class="table-wrap compact-table-wrap">
+          <table class="compact-table"><thead><tr><th>模型</th><th>请求数</th><th>Token</th><th>实际消费</th><th>标准消费</th></tr></thead><tbody id="modelBody"></tbody></table>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel analytics-panel">
+      <div class="section-head analytics-head trend-head">
+        <div><p class="eyebrow">TOKEN TREND</p><h2>Token 使用趋势</h2><span id="trendRange" class="muted small"></span></div>
+        <label class="model-picker"><span>模型</span><select id="modelSelect" aria-label="选择趋势模型"></select></label>
+      </div>
+      <div id="trendError" class="module-message hidden"></div>
+      <div class="chart-box trend-box"><canvas id="trendChart" aria-label="Token 使用趋势图"></canvas><div id="trendEmpty" class="chart-empty hidden">暂无该模型的趋势数据</div></div>
+    </section>
+
+    <section class="panel">
+      <div class="section-head"><div><p class="eyebrow">RECENT</p><h2>最近调用</h2></div><span id="updatedAt" class="muted"></span></div>
+      <div id="usageError" class="module-message hidden"></div>
       <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>时间</th><th>站点</th><th>模型</th><th>API Key</th>
-              <th>Input</th><th>Output</th><th>Cache</th><th>实际费用</th><th>延迟</th>
-            </tr>
-          </thead>
-          <tbody id="usageBody"></tbody>
-        </table>
+        <table><thead><tr><th>时间</th><th>站点</th><th>模型</th><th>推理强度</th><th>Input</th><th>Output</th><th>Cache</th><th>实际费用</th><th>延迟</th></tr></thead><tbody id="usageBody"></tbody></table>
       </div>
     </section>
   </main>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js" defer></script>
+  <script src="/static/charts.js" defer></script>
   <script src="/static/app.js" defer></script>
 </body>
 </html>
