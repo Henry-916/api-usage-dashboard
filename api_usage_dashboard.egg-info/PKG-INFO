@@ -1,0 +1,16 @@
+Metadata-Version: 2.4
+Name: api-usage-dashboard
+Version: 0.3.0
+Summary: Local unified usage dashboard for UU API, Yundu and MyTokk
+Requires-Python: >=3.11
+License-File: LICENSE
+Requires-Dist: fastapi<1,>=0.116
+Requires-Dist: httpx<1,>=0.28
+Requires-Dist: uvicorn[standard]<1,>=0.35
+Requires-Dist: python-dotenv<2,>=1.1
+Requires-Dist: playwright<2,>=1.55
+Requires-Dist: tzdata>=2025.2
+Provides-Extra: dev
+Requires-Dist: pytest<9,>=8.4; extra == "dev"
+Requires-Dist: pytest-asyncio<2,>=1.1; extra == "dev"
+Dynamic: license-file
