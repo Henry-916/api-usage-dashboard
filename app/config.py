@@ -23,9 +23,9 @@ class ProviderConfig:
 
 def _cny_currency_label(env_name: str) -> str:
     """Normalize the legacy `credits` display label to RMB for these providers."""
-    value = os.getenv(env_name, "¥").strip()
-    if not value or value.lower() == "credits":
-        return "¥"
+    value = os.getenv(env_name, "￥").strip()
+    if not value or value.lower() == "credits" or value == "¥":
+        return "￥"
     return value
 
 
