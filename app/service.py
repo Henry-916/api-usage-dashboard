@@ -16,6 +16,7 @@ class DashboardService:
         self.clients = {
             cfg.slug: UsageProviderClient(cfg, auth_manager) for cfg in PROVIDERS
         }
+        self._provider_order = {cfg.slug: index for index, cfg in enumerate(PROVIDERS)}
         self._refresh_lock = asyncio.Lock()
 
     async def close(self) -> None:
@@ -31,7 +32,7 @@ class DashboardService:
         rows = await self.store.latest()
         if not rows:
             return await self.refresh()
-        return rows
+        return sorted(rows, key=lambda row: self._provider_order.get(row["provider"], len(self._provider_order)))
 
     async def recent_usage(self, *, limit: int = 40) -> list[dict]:
         per_provider = min(max(limit, 1), 100)

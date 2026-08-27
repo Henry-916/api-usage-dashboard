@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "启动 API Usage Dashboard",
+      "name": "Dashboard: Debug",
       "type": "debugpy",
       "request": "launch",
       "module": "uvicorn",
@@ -13,8 +13,31 @@
         "--port",
         "8765"
       ],
+      "cwd": "${workspaceFolder}",
+      "envFile": "${workspaceFolder}/.env",
       "console": "integratedTerminal",
       "justMyCode": true
+    },
+    {
+      "name": "Dashboard: Debug + Reload",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "uvicorn",
+      "args": [
+        "app.main:app",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8765",
+        "--reload",
+        "--reload-dir",
+        "${workspaceFolder}/app"
+      ],
+      "cwd": "${workspaceFolder}",
+      "envFile": "${workspaceFolder}/.env",
+      "console": "integratedTerminal",
+      "justMyCode": true,
+      "subProcess": true
     }
   ]
 }
