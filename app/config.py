@@ -21,6 +21,22 @@ class ProviderConfig:
     requires_device_id: bool = False
 
 
+def _cny_currency_label(env_name: str) -> str:
+    """Normalize the legacy `credits` display label to RMB for these providers."""
+    value = os.getenv(env_name, "¥").strip()
+    if not value or value.lower() == "credits":
+        return "¥"
+    return value
+
+
+def _cny_cost_group(env_name: str, legacy_group: str) -> str:
+    """Migrate the old per-provider groups now that all three costs are confirmed CNY."""
+    value = os.getenv(env_name, "CNY").strip()
+    if not value or value.lower() == legacy_group.lower():
+        return "CNY"
+    return value
+
+
 TIMEZONE = os.getenv("TIMEZONE", "Asia/Shanghai")
 try:
     ZoneInfo(TIMEZONE)
@@ -40,24 +56,24 @@ PROVIDERS = (
         name="UU API",
         base_url="https://uuapi.net/api/v1",
         dashboard_url="https://uuapi.net/dashboard",
-        currency_label=os.getenv("UUAPI_CURRENCY_LABEL", "credits"),
-        cost_group=os.getenv("UUAPI_COST_GROUP", "uuapi").strip() or "uuapi",
+        currency_label=_cny_currency_label("UUAPI_CURRENCY_LABEL"),
+        cost_group=_cny_cost_group("UUAPI_COST_GROUP", "uuapi"),
     ),
     ProviderConfig(
         slug="yundu",
         name="云渡",
         base_url="https://yundu.lol/api/v1",
         dashboard_url="https://yundu.lol/dashboard",
-        currency_label=os.getenv("YUNDU_CURRENCY_LABEL", "credits"),
-        cost_group=os.getenv("YUNDU_COST_GROUP", "yundu").strip() or "yundu",
+        currency_label=_cny_currency_label("YUNDU_CURRENCY_LABEL"),
+        cost_group=_cny_cost_group("YUNDU_COST_GROUP", "yundu"),
     ),
     ProviderConfig(
         slug="mytokk",
         name="MyTokk",
         base_url="https://api.mytokk.com/api/v1",
         dashboard_url="https://api.mytokk.com/dashboard",
-        currency_label=os.getenv("MYTOKK_CURRENCY_LABEL", "credits"),
-        cost_group=os.getenv("MYTOKK_COST_GROUP", "mytokk").strip() or "mytokk",
+        currency_label=_cny_currency_label("MYTOKK_CURRENCY_LABEL"),
+        cost_group=_cny_cost_group("MYTOKK_COST_GROUP", "mytokk"),
         requires_device_id=True,
     ),
 )
