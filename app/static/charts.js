@@ -9,12 +9,19 @@
     if (abs >= 1e9) return `${(number / 1e9).toFixed(2)}B`; if (abs >= 1e6) return `${(number / 1e6).toFixed(2)}M`; if (abs >= 1e3) return `${(number / 1e3).toFixed(2)}K`;
     return new Intl.NumberFormat('zh-CN').format(number);
   };
+  const isYuanLabel = label => ['credits','¥','￥','cny'].includes(String(label ?? '').trim().toLowerCase());
+  const currencyText = (value, label, digits = 5) => {
+    const number = Number(value); if (!Number.isFinite(number)) return '—'; const amount = number.toFixed(digits);
+    return isYuanLabel(label) ? `￥${amount}` : `${amount} ${label || ''}`.trim();
+  };
   const costText = costs => {
     if (!Array.isArray(costs) || !costs.length) return []; const rows = [];
     for (const cost of costs) {
-      const labels = Array.isArray(cost.labels) && cost.labels.length ? ` ${cost.labels.join('/')}` : '';
-      if (Number.isFinite(Number(cost.actual))) rows.push(`${cost.group} Actual: ${Number(cost.actual).toFixed(5)}${labels}`);
-      if (Number.isFinite(Number(cost.standard))) rows.push(`${cost.group} Standard: ${Number(cost.standard).toFixed(5)}${labels}`);
+      const labels = Array.isArray(cost.labels) ? cost.labels : [];
+      const label = labels[0] || (String(cost.group || '').toUpperCase() === 'CNY' ? '￥' : '');
+      const prefix = String(cost.group || '').toUpperCase() === 'CNY' ? '' : `${cost.group} `;
+      if (Number.isFinite(Number(cost.actual))) rows.push(`${prefix}Actual: ${currencyText(cost.actual, label)}`);
+      if (Number.isFinite(Number(cost.standard))) rows.push(`${prefix}Standard: ${currencyText(cost.standard, label)}`);
     }
     return rows;
   };
@@ -27,7 +34,7 @@
   }
   function renderModelDistribution(canvas, items, mode) {
     ensureChart(); destroyModel(); const rows = (items || []).map(item => ({item, value: modelValue(item, mode)})).filter(row => row.value != null && row.value > 0); if (!rows.length) return false;
-    modelChart = new Chart(canvas, {type:'doughnut',data:{labels:rows.map(row=>row.item.model),datasets:[{data:rows.map(row=>row.value),backgroundColor:rows.map((_,i)=>palette[i%palette.length]),borderColor:'#11161f',borderWidth:3,hoverOffset:5}]},options:{responsive:true,maintainAspectRatio:false,cutout:'66%',plugins:{legend:{position:'bottom',labels:{color:'#cbd5e1',usePointStyle:true,boxWidth:8,padding:14}},tooltip:{callbacks:{label(context){const value=context.raw;return mode==='cost'?`${context.label}: ${Number(value).toFixed(5)}`:`${context.label}: ${compact(value)} Tokens`;}}}}}});
+    modelChart = new Chart(canvas, {type:'doughnut',data:{labels:rows.map(row=>row.item.model),datasets:[{data:rows.map(row=>row.value),backgroundColor:rows.map((_,i)=>palette[i%palette.length]),borderColor:'#11161f',borderWidth:3,hoverOffset:5}]},options:{responsive:true,maintainAspectRatio:false,cutout:'66%',plugins:{legend:{position:'bottom',labels:{color:'#cbd5e1',usePointStyle:true,boxWidth:8,padding:14}},tooltip:{callbacks:{label(context){const value=context.raw;return mode==='cost'?`${context.label}: ￥${Number(value).toFixed(5)}`:`${context.label}: ${compact(value)} Tokens`;}}}}}});
     return true;
   }
   function trendSeries(items) {
