@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>API Usage Dashboard</title>
   <link rel="stylesheet" href="/static/style.css" />
+  <link rel="stylesheet" href="/static/summary.css" />
 </head>
 <body>
   <main class="shell">
@@ -17,6 +18,17 @@
       <button id="refreshBtn" class="primary">刷新数据</button>
     </header>
     <section id="notice" class="notice hidden"></section>
+    <section id="summaryCard" class="summary-card" aria-label="总计">
+      <div class="summary-heading">
+        <p class="eyebrow">TOTALS</p>
+        <h2>汇总</h2>
+      </div>
+      <div class="summary-metrics">
+        <div class="summary-metric"><span>总消费</span><strong id="summaryCost">—</strong></div>
+        <div class="summary-metric"><span>今日总请求</span><strong id="summaryRequests">—</strong></div>
+        <div class="summary-metric"><span>今日总Token</span><strong id="summaryTokens">—</strong></div>
+      </div>
+    </section>
     <section id="authPanel" class="auth-panel"></section>
     <section id="cards" class="cards"></section>
 
