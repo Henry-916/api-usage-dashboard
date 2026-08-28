@@ -4,18 +4,18 @@
   let trendChart = null;
   let trendItems = [];
 
-  // Linear Dark Tech Palette (Sophisticated & Crisp)
+  // Harmonious & Vibrant Modern Tech Palette (Comfortable, Colorful & Cohesive)
   const palette = [
-    '#6366f1', // Indigo
-    '#38bdf8', // Sky / Cyan
-    '#10b981', // Emerald
-    '#f59e0b', // Amber
-    '#ec4899', // Pink
-    '#8b5cf6', // Purple
-    '#06b6d4', // Cyan
-    '#f97316', // Orange
-    '#14b8a6', // Teal
-    '#a855f7'  // Violet
+    '#818cf8', // Electric Indigo
+    '#38bdf8', // Sky Blue / Cyan
+    '#34d399', // Mint Emerald
+    '#fbbf24', // Amber Gold
+    '#f472b6', // Coral Pink
+    '#a78bfa', // Lavender Purple
+    '#2dd4bf', // Teal Glow
+    '#fb923c', // Warm Orange
+    '#e879f9', // Fuchsia
+    '#60a5fa'  // Soft Blue
   ];
 
   const compact = value => {
@@ -30,11 +30,13 @@
 
   const isYuanLabel = label => ['credits', '¥', '￥', 'cny'].includes(String(label ?? '').trim().toLowerCase());
 
+  // Formats currency without symbol "￥"
   const currencyText = (value, label, digits = 5) => {
     const number = Number(value);
     if (!Number.isFinite(number)) return '—';
     const amount = number.toFixed(digits);
-    return isYuanLabel(label) ? `￥${amount}` : `${amount} ${label || ''}`.trim();
+    if (!label || isYuanLabel(label)) return amount;
+    return `${amount} ${label}`.trim();
   };
 
   const costText = costs => {
@@ -42,8 +44,8 @@
     const rows = [];
     for (const cost of costs) {
       const labels = Array.isArray(cost.labels) ? cost.labels : [];
-      const label = labels[0] || (String(cost.group || '').toUpperCase() === 'CNY' ? '￥' : '');
-      const prefix = String(cost.group || '').toUpperCase() === 'CNY' ? '' : `${cost.group} `;
+      const label = labels[0] || (String(cost.group || '').toUpperCase() === 'CNY' ? '' : cost.group || '');
+      const prefix = cost.group && String(cost.group).toUpperCase() !== 'CNY' ? `${cost.group} ` : '';
       if (Number.isFinite(Number(cost.actual))) rows.push(`${prefix}实际消费: ${currencyText(cost.actual, label)}`);
       if (Number.isFinite(Number(cost.standard))) rows.push(`${prefix}标准消费: ${currencyText(cost.standard, label)}`);
     }
@@ -93,10 +95,10 @@
         datasets: [{
           data: rows.map(row => row.value),
           backgroundColor: rows.map((_, i) => palette[i % palette.length]),
-          borderColor: '#0f1422',
-          borderWidth: 2,
-          borderRadius: 4,
-          hoverOffset: 6
+          borderColor: '#0b0f19',
+          borderWidth: 2.5,
+          borderRadius: 5,
+          hoverOffset: 7
         }]
       },
       options: {
@@ -130,7 +132,7 @@
               label(context) {
                 const value = context.raw;
                 return mode === 'cost'
-                  ? ` 实际消费: ￥${Number(value).toFixed(5)}`
+                  ? ` 实际消费: ${Number(value).toFixed(5)}`
                   : ` 用量: ${compact(value)} Tokens`;
               }
             }
@@ -169,7 +171,7 @@
         backgroundColor: context => {
           const { chart } = context;
           const { ctx, chartArea } = chart;
-          return makeGradient(ctx, chartArea, 'rgba(56, 189, 248, 0.18)', 'rgba(56, 189, 248, 0.0)');
+          return makeGradient(ctx, chartArea, 'rgba(56, 189, 248, 0.22)', 'rgba(56, 189, 248, 0.0)');
         },
         yAxisID: 'y'
       },
@@ -177,11 +179,11 @@
         ...common,
         label: '输出 Tokens',
         data: items.map(item => item.output_tokens || 0),
-        borderColor: '#10b981',
+        borderColor: '#34d399',
         backgroundColor: context => {
           const { chart } = context;
           const { ctx, chartArea } = chart;
-          return makeGradient(ctx, chartArea, 'rgba(16, 185, 129, 0.18)', 'rgba(16, 185, 129, 0.0)');
+          return makeGradient(ctx, chartArea, 'rgba(52, 211, 153, 0.20)', 'rgba(52, 211, 153, 0.0)');
         },
         yAxisID: 'y'
       },
@@ -189,11 +191,11 @@
         ...common,
         label: '缓存创建',
         data: items.map(item => item.cache_creation_tokens || 0),
-        borderColor: '#f59e0b',
+        borderColor: '#fbbf24',
         backgroundColor: context => {
           const { chart } = context;
           const { ctx, chartArea } = chart;
-          return makeGradient(ctx, chartArea, 'rgba(245, 158, 11, 0.14)', 'rgba(245, 158, 11, 0.0)');
+          return makeGradient(ctx, chartArea, 'rgba(251, 191, 36, 0.16)', 'rgba(251, 191, 36, 0.0)');
         },
         yAxisID: 'y'
       },
@@ -201,11 +203,11 @@
         ...common,
         label: '缓存读取',
         data: items.map(item => item.cache_read_tokens || 0),
-        borderColor: '#06b6d4',
+        borderColor: '#2dd4bf',
         backgroundColor: context => {
           const { chart } = context;
           const { ctx, chartArea } = chart;
-          return makeGradient(ctx, chartArea, 'rgba(6, 182, 212, 0.14)', 'rgba(6, 182, 212, 0.0)');
+          return makeGradient(ctx, chartArea, 'rgba(45, 212, 191, 0.16)', 'rgba(45, 212, 191, 0.0)');
         },
         yAxisID: 'y'
       },
@@ -213,7 +215,7 @@
         ...common,
         label: '缓存命中率',
         data: items.map(item => item.cache_hit_rate || 0),
-        borderColor: '#a855f7',
+        borderColor: '#c084fc',
         backgroundColor: 'transparent',
         borderDash: [5, 5],
         borderWidth: 2,
