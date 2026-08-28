@@ -29,6 +29,8 @@ async function loadAccountCards(){try{const items=await getJSON('/api/dashboard'
 const fmtLatency=value=>{if(!isFiniteNumber(value))return'—';const milliseconds=Number(value);return milliseconds>=1000?`${(milliseconds/1000).toFixed(2)}s`:`${Math.round(milliseconds)}ms`;};
 const tokenIcon=kind=>({input:'<svg class="usage-token-icon usage-token-icon-input" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3"></path></svg>',output:'<svg class="usage-token-icon usage-token-icon-output" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10l7-7m0 0l7 7m-7-7v18"></path></svg>',cache:'<svg class="usage-token-icon usage-token-icon-cache" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"></path></svg>'}[kind]||'');
 function usagePageCount(total){return Math.max(1,Math.ceil(total/state.usagePageSize));}
+const renderUsagePaginationBase=renderUsagePagination;
+renderUsagePagination=total=>renderUsagePaginationBase(total?filteredUsageItems().length:0);
 function clampUsagePage(page,total){const pages=usagePageCount(total);return Math.min(Math.max(1,page||1),pages);}
 function usageModelName(item){return String(item?.model??'').trim();}
 function filteredUsageItems(items=state.usageItems){const selected=state.usageModelFilter;return selected?items.filter(item=>usageModelName(item)===selected):items;}
