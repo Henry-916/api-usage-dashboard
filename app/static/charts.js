@@ -54,6 +54,21 @@
     if (!window.Chart) throw new Error('Chart.js 未加载');
   }
 
+  function prefersReducedMotion() {
+    return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  function doughnutAnimation() {
+    if (prefersReducedMotion()) {
+      return { animateRotate: false, animateScale: false, duration: 0 };
+    }
+    return { animateRotate: true, animateScale: true, duration: 650, easing: 'easeOutQuart' };
+  }
+
+  function trendAnimation() {
+    return prefersReducedMotion() ? { duration: 0 } : { duration: 360, easing: 'easeOutQuart' };
+  }
+
   function destroyModel() {
     if (modelChart) {
       modelChart.destroy();
@@ -107,12 +122,7 @@
         responsive: true,
         maintainAspectRatio: false,
         cutout: '68%',
-        animation: {
-          animateRotate: true,
-          animateScale: true,
-          duration: 650,
-          easing: 'easeOutQuart'
-        },
+        animation: doughnutAnimation(),
         plugins: {
           legend: {
             position: 'bottom',
@@ -250,7 +260,8 @@
         const current = trendChart.data.datasets[index];
         if (current) current.data = next.data;
       });
-      trendChart.update();
+      trendChart.options.animation = trendAnimation();
+      trendChart.update(prefersReducedMotion() ? 'none' : undefined);
       return true;
     }
 
@@ -260,7 +271,7 @@
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        animation: { duration: 360, easing: 'easeOutQuart' },
+        animation: trendAnimation(),
         interaction: { mode: 'index', intersect: false },
         scales: {
           x: {

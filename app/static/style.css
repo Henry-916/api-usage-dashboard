@@ -1266,8 +1266,14 @@ h2 {
 
 @media (prefers-reduced-motion: reduce) {
   :where(#modelBody).model-sort-transition tr,
-  .trend-box.trend-refreshed canvas {
+  .trend-box.trend-refreshed canvas,
+  .trend-box.is-switching::after {
     animation: none;
+  }
+  .trend-box.is-switching canvas {
+    opacity: 1;
+    transform: none;
+    filter: none;
   }
   .trend-box canvas, .model-picker select, .primary, .card {
     transition: none;
