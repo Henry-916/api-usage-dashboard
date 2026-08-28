@@ -58,11 +58,31 @@
       <div class="chart-box trend-box"><canvas id="trendChart" aria-label="Token 使用趋势图"></canvas><div id="trendEmpty" class="chart-empty hidden">暂无该模型的趋势数据</div></div>
     </section>
 
-    <section class="panel">
-      <div class="section-head"><div><p class="eyebrow">RECENT</p><h2>最近调用</h2></div><span id="updatedAt" class="muted"></span></div>
+    <section class="usage-section" aria-labelledby="recentUsageHeading">
+      <div class="usage-head"><div><p class="eyebrow">RECENT</p><h2 id="recentUsageHeading">最近调用</h2></div><span id="updatedAt" class="muted" aria-live="polite"></span></div>
       <div id="usageError" class="module-message hidden"></div>
-      <div class="table-wrap">
-        <table class="usage-table"><thead><tr><th scope="col">站点-分组</th><th scope="col">模型</th><th scope="col">推理强度</th><th scope="col">Token</th><th scope="col">费用</th><th scope="col">延迟</th><th scope="col">时间</th></tr></thead><tbody id="usageBody"></tbody></table>
+      <div class="usage-table-stage">
+        <table class="usage-table">
+          <colgroup>
+            <col class="usage-col-site">
+            <col class="usage-col-model">
+            <col class="usage-col-reasoning">
+            <col class="usage-col-token">
+            <col class="usage-col-cost">
+            <col class="usage-col-latency">
+            <col class="usage-col-time">
+          </colgroup>
+          <thead><tr><th scope="col">站点-分组</th><th scope="col">模型</th><th scope="col">推理强度</th><th scope="col">Token</th><th scope="col">费用</th><th scope="col">延迟</th><th scope="col">时间</th></tr></thead>
+          <tbody id="usageBody"></tbody>
+        </table>
+        <nav class="usage-pagination" id="usagePagination" aria-label="最近调用分页">
+          <p class="usage-pagination-summary" id="usagePaginationSummary" aria-live="polite">显示 —</p>
+          <div class="usage-pagination-controls">
+            <button type="button" class="usage-page-btn" id="usagePrevPage" data-usage-page="0" aria-label="上一页" disabled>上一页</button>
+            <div class="usage-page-numbers" id="usagePageNumbers" role="group" aria-label="页码"></div>
+            <button type="button" class="usage-page-btn" id="usageNextPage" data-usage-page="2" aria-label="下一页" disabled>下一页</button>
+          </div>
+        </nav>
       </div>
     </section>
   </main>
