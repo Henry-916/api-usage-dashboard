@@ -91,6 +91,14 @@ async def test_models_partial_result_preserves_provider_errors_and_uses_latest_m
 
 
 @pytest.mark.asyncio
+async def test_models_range_is_today_and_trend_range_spans_two_days(tmp_path):
+    providers=(cfg("uuapi"),); clients={"uuapi":FakeClient(models=[model("uuapi","alpha",100)],trend=[])}; service=DashboardService(SnapshotStore(tmp_path/"usage.db"),FakeAuthManager(),clients=clients,providers=providers)
+    models_resp=await service.analytics_models(); trend_resp=await service.analytics_token_trend(model="alpha"); await service.close()
+    m_start=datetime.fromisoformat(models_resp["range"]["start_date"]).date(); m_end=datetime.fromisoformat(models_resp["range"]["end_date"]).date(); assert m_start==m_end
+    t_start=datetime.fromisoformat(trend_resp["range"]["start_date"]).date(); t_end=datetime.fromisoformat(trend_resp["range"]["end_date"]).date(); assert (t_end-t_start).days==1
+
+
+@pytest.mark.asyncio
 async def test_all_providers_failed_is_not_empty_success(tmp_path):
     providers=(cfg("uuapi"),cfg("yundu"),cfg("mytokk")); service=DashboardService(SnapshotStore(tmp_path/"usage.db"),FakeAuthManager(),clients={item.slug:FakeClient(error="boom") for item in providers},providers=providers)
     with pytest.raises(AnalyticsUnavailable) as exc: await service.analytics_models()
@@ -104,4 +112,5 @@ async def test_empty_trend_is_success_but_one_provider_failure_is_partial(tmp_pa
 
 def test_build_analytics_range_uses_requested_timezone_and_rejects_invalid():
     result=build_analytics_range("UTC"); assert result["timezone"]=="UTC"; assert result["granularity"]=="hour"; start=datetime.fromisoformat(result["start_date"]).date(); end=datetime.fromisoformat(result["end_date"]).date(); assert (end-start).days==1
+    today=build_analytics_range("UTC",days=0); assert today["timezone"]=="UTC"; assert today["granularity"]=="hour"; assert today["start_date"]==today["end_date"]
     with pytest.raises(ValueError): build_analytics_range("Mars/Olympus")

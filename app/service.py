@@ -18,13 +18,13 @@ class AnalyticsUnavailable(RuntimeError):
         self.payload = payload
 
 
-def build_analytics_range(timezone_name: str = TIMEZONE) -> dict[str, str]:
+def build_analytics_range(timezone_name: str = TIMEZONE, *, days: int = 1) -> dict[str, str]:
     try:
         zone = ZoneInfo(timezone_name)
     except ZoneInfoNotFoundError as exc:
         raise ValueError(f"invalid timezone: {timezone_name}") from exc
     now_local = datetime.now(zone)
-    return {"start_date": (now_local.date() - timedelta(days=1)).isoformat(), "end_date": now_local.date().isoformat(), "granularity": "hour", "timezone": timezone_name}
+    return {"start_date": (now_local.date() - timedelta(days=days)).isoformat(), "end_date": now_local.date().isoformat(), "granularity": "hour", "timezone": timezone_name}
 
 
 class DashboardService:
@@ -179,7 +179,7 @@ class DashboardService:
         return valid[0][1] if valid else None
 
     async def analytics_models(self, *, filters: dict[str, Any] | None = None) -> dict:
-        range_info = build_analytics_range()
+        range_info = build_analytics_range(days=0)
         successes, statuses = await self._collect("get_dashboard_models", start_date=range_info["start_date"], end_date=range_info["end_date"], filters=filters)
         rows = [row for _, provider_rows in successes for row in provider_rows]
         items = merge_model_stats(rows)
