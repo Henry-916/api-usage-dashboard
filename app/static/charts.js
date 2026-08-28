@@ -81,18 +81,39 @@
 
   function renderModelDistribution(canvas, items, mode) {
     ensureChart();
-    destroyModel();
     const rows = (items || []).map(item => ({ item, value: modelValue(item, mode) }))
       .filter(row => row.value != null && row.value > 0);
-    if (!rows.length) return false;
+    if (!rows.length) {
+      destroyModel();
+      return false;
+    }
+
+    const labels = rows.map(row => row.item.model);
+    const data = rows.map(row => row.value);
+    const backgroundColor = rows.map((_, i) => palette[i % palette.length]);
+
+    // Fast in-place update if chart already exists
+    if (modelChart) {
+      modelChart.data.labels = labels;
+      modelChart.data.datasets[0].data = data;
+      modelChart.data.datasets[0].backgroundColor = backgroundColor;
+      modelChart.options.plugins.tooltip.callbacks.label = context => {
+        const value = context.raw;
+        return mode === 'cost'
+          ? ` 实际消费: ${Number(value).toFixed(5)}`
+          : ` 用量: ${compact(value)} Tokens`;
+      };
+      modelChart.update();
+      return true;
+    }
 
     modelChart = new Chart(canvas, {
       type: 'doughnut',
       data: {
-        labels: rows.map(row => row.item.model),
+        labels,
         datasets: [{
-          data: rows.map(row => row.value),
-          backgroundColor: rows.map((_, i) => palette[i % palette.length]),
+          data,
+          backgroundColor,
           borderColor: '#0f1422',
           borderWidth: 2,
           borderRadius: 4,
@@ -103,6 +124,10 @@
         responsive: true,
         maintainAspectRatio: false,
         cutout: '68%',
+        animation: {
+          duration: 300,
+          easing: 'easeOutQuart'
+        },
         plugins: {
           legend: {
             position: 'bottom',
@@ -250,7 +275,7 @@
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        animation: { duration: 360, easing: 'easeOutQuart' },
+        animation: { duration: 300, easing: 'easeOutQuart' },
         interaction: { mode: 'index', intersect: false },
         scales: {
           x: {
