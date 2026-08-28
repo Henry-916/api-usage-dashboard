@@ -85,18 +85,35 @@ class SnapshotStore:
     async def latest(self) -> list[dict[str, Any]]:
         return await asyncio.to_thread(self._latest_sync)
 
-    def _latest_sync(self) -> list[dict[str, Any]]:
-        sql = """
-        SELECT s.* FROM snapshots s
-        JOIN (
-            SELECT provider, MAX(id) AS max_id
-            FROM snapshots
-            GROUP BY provider
-        ) latest ON s.id = latest.max_id
-        ORDER BY s.provider
+    @staticmethod
+    def _sort_key(row: dict[str, Any]) -> float:
+        """Return a timestamp suitable for selecting the newest snapshot.
+
+        Falls back to -id so rows with unparseable collected_at are ordered
+        newest-first by id, matching the previous behaviour as a safety net.
         """
+        raw = row.get("collected_at") or ""
+        try:
+            return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+        except (TypeError, ValueError):
+            return float("-inf")
+
+    def _latest_sync(self) -> list[dict[str, Any]]:
         with self._connect() as conn:
-            return [dict(row) for row in conn.execute(sql).fetchall()]
+            rows: list[dict[str, Any]] = [dict(row) for row in conn.execute(
+                "SELECT * FROM snapshots ORDER BY provider, collected_at DESC, id DESC"
+            ).fetchall()]
+
+        latest_by_provider: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            provider = row["provider"]
+            if provider not in latest_by_provider:
+                latest_by_provider[provider] = row
+            else:
+                if self._sort_key(row) > self._sort_key(latest_by_provider[provider]):
+                    latest_by_provider[provider] = row
+
+        return list(latest_by_provider.values())
 
     async def history(self, *, hours: int = 168) -> list[dict[str, Any]]:
         since = datetime.now(timezone.utc) - timedelta(hours=max(1, min(hours, 24 * 90)))

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
@@ -18,13 +20,37 @@ auth_manager = BrowserAuthManager(PROVIDERS, profile_path=BROWSER_PROFILE_PATH, 
 service = DashboardService(store, auth_manager)
 collector_task: asyncio.Task | None = None
 
+# In-process collector health state (no sensitive data persisted).
+_collector_state: dict[str, Any] = {
+    "last_attempt_at": None,
+    "last_success_at": None,
+    "last_error": None,
+}
+
+
+def _record_collector_attempt() -> None:
+    _collector_state["last_attempt_at"] = datetime.now(timezone.utc).isoformat()
+
+
+def _record_collector_success() -> None:
+    _collector_state["last_success_at"] = datetime.now(timezone.utc).isoformat()
+    _collector_state["last_error"] = None
+
+
+def _record_collector_error(exc: Exception) -> None:
+    # Store the error type/message only; never include credentials, auth
+    # headers, cookies, or device IDs from the exception.
+    _collector_state["last_error"] = f"{type(exc).__name__}: {exc}"
+
 
 async def collector_loop() -> None:
     while True:
+        _record_collector_attempt()
         try:
             await service.refresh()
-        except Exception:
-            pass
+            _record_collector_success()
+        except Exception as exc:
+            _record_collector_error(exc)
         await asyncio.sleep(COLLECT_INTERVAL_SECONDS)
 
 
@@ -33,10 +59,12 @@ async def lifespan(_: FastAPI):
     global collector_task
     await store.init()
     await auth_manager.start()
+    _record_collector_attempt()
     try:
         await service.refresh()
-    except Exception:
-        pass
+        _record_collector_success()
+    except Exception as exc:
+        _record_collector_error(exc)
     collector_task = asyncio.create_task(collector_loop(), name="usage-collector")
     yield
     if collector_task:
@@ -57,7 +85,14 @@ async def index() -> FileResponse:
 
 @app.get("/api/health")
 async def health() -> dict:
-    return {"ok": True, "collector_interval_seconds": COLLECT_INTERVAL_SECONDS, "browser_headless": BROWSER_HEADLESS}
+    return {
+        "ok": _collector_state["last_error"] is None,
+        "collector_interval_seconds": COLLECT_INTERVAL_SECONDS,
+        "browser_headless": BROWSER_HEADLESS,
+        "last_attempt_at": _collector_state["last_attempt_at"],
+        "last_success_at": _collector_state["last_success_at"],
+        "last_error": _collector_state["last_error"],
+    }
 
 @app.get("/api/providers")
 async def providers() -> list[dict]:
@@ -83,8 +118,11 @@ async def refresh() -> list[dict]:
     return await service.refresh()
 
 @app.get("/api/usage")
-async def usage(limit: int = Query(default=40, ge=1, le=100)) -> list[dict]:
-    return await service.recent_usage(limit=limit)
+async def usage(limit: int = Query(default=40, ge=1, le=100)):
+    try:
+        return await service.recent_usage(limit=limit)
+    except AnalyticsUnavailable as exc:
+        return JSONResponse(status_code=503, content=exc.payload)
 
 @app.get("/api/history")
 async def history(hours: int = Query(default=168, ge=1, le=2160)) -> list[dict]:

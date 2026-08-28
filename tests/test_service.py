@@ -41,10 +41,33 @@ async def test_recent_usage_merges_orders_limits_and_injects_cost_groups(tmp_pat
         "yundu":FakeClient(usage=[latest("yundu","beta","2026-08-27T09:00:00+08:00")]),
         "mytokk":FakeClient(usage=[latest("mytokk","gamma","2026-08-27T07:00:00+08:00")]),
     }; service=DashboardService(SnapshotStore(tmp_path/"usage.db"),FakeAuthManager(),clients=clients,providers=providers)
-    rows=await service.recent_usage(limit=2); await service.close()
+    response=await service.recent_usage(limit=2); await service.close()
+    rows=response["items"]; assert response["partial"] is False
     assert [row["provider"] for row in rows]==["yundu","uuapi"]
     assert rows[1]["group"]=="XAI Grok-build"
     assert [row["cost_group"] for row in rows]==["yundu","uuapi"]
+
+
+@pytest.mark.asyncio
+async def test_recent_usage_partial_failure_preserves_successes_and_reports_partial(tmp_path):
+    providers=(cfg("uuapi"),cfg("yundu"),cfg("mytokk")); clients={
+        "uuapi":FakeClient(usage=[latest("uuapi","alpha","2026-08-27T08:00:00+08:00")]),
+        "yundu":FakeClient(error="login required"),
+        "mytokk":FakeClient(usage=[latest("mytokk","gamma","2026-08-27T07:00:00+08:00")]),
+    }; service=DashboardService(SnapshotStore(tmp_path/"usage.db"),FakeAuthManager(),clients=clients,providers=providers)
+    response=await service.recent_usage(limit=10); await service.close()
+    assert response["partial"] is True
+    assert [row["provider"] for row in response["items"]]==["uuapi","mytokk"]
+    status={item["slug"]:item for item in response["providers"]}; assert status["yundu"]=={"slug":"yundu","ok":False,"error":"login required"}
+    assert status["uuapi"]["ok"] is True and status["mytokk"]["ok"] is True
+
+
+@pytest.mark.asyncio
+async def test_recent_usage_all_providers_failed_raises_analytics_unavailable(tmp_path):
+    providers=(cfg("uuapi"),cfg("yundu"),cfg("mytokk")); service=DashboardService(SnapshotStore(tmp_path/"usage.db"),FakeAuthManager(),clients={item.slug:FakeClient(error="boom") for item in providers},providers=providers)
+    with pytest.raises(AnalyticsUnavailable) as exc: await service.recent_usage(limit=5)
+    await service.close(); assert exc.value.payload["items"]==[]; assert exc.value.payload["partial"] is True
+    assert all(not item["ok"] for item in exc.value.payload["providers"])
 
 
 @pytest.mark.asyncio

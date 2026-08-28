@@ -289,10 +289,33 @@ function renderSummaryCard(items) {
     const values = validItems.map(item => item[field]).filter(isFiniteNumber).map(Number);
     return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
   };
-  const costs = validItems.map(item => item.today_actual_cost ?? item.today_cost).filter(isFiniteNumber).map(Number);
-  const totalCost = costs.length ? costs.reduce((sum, value) => sum + value, 0) : null;
-  const costItem = validItems.find(item => isFiniteNumber(item.today_actual_cost ?? item.today_cost));
-  summaryCost.textContent = fmtMoney(totalCost, costItem?.currency_label || '');
+
+  // Group by cost_group; only sum actual costs within the same group.
+  // Standard costs are never mixed in as a fallback for actual costs.
+  const costGroups = new Map();
+  for (const item of validItems) {
+    if (!isFiniteNumber(item.today_actual_cost)) continue;
+    const group = item.cost_group || '';
+    if (!costGroups.has(group)) costGroups.set(group, { sum: 0, label: item.currency_label || '' });
+    const entry = costGroups.get(group);
+    entry.sum += Number(item.today_actual_cost);
+  }
+
+  let costText;
+  if (costGroups.size === 0) {
+    costText = fmtMoney(null, '');
+  } else if (costGroups.size === 1) {
+    const { sum, label } = [...costGroups.values()][0];
+    costText = fmtMoney(sum, label);
+  } else {
+    // Multiple incomparable cost groups: show per-group breakdown.
+    const parts = [...costGroups.entries()].map(([group, { sum, label }]) => {
+      const prefix = group ? `${esc(group)} ` : '';
+      return `${prefix}${fmtMoney(sum, label)}`;
+    });
+    costText = parts.join(' · ');
+  }
+  summaryCost.textContent = costText;
   summaryRequests.textContent = fmtNum(sumField('today_requests'));
   summaryTokens.textContent = fmtCompact(sumField('today_tokens'));
 }
@@ -423,11 +446,13 @@ function renderUsage(items) {
 async function loadRecentUsage({ resetPage = false } = {}) {
   const sequence = ++state.usageSequence;
   try {
-    const items = await getJSON('/api/usage?limit=50');
+    const response = await getJSON('/api/usage?limit=50');
     if (sequence !== state.usageSequence) return;
     if (resetPage) state.usagePage = 1;
+    const items = Array.isArray(response) ? response : (response?.items || []);
     renderUsage(items);
-    setModuleMessage(usageError);
+    const warning = response?.partial ? providerWarning(response) : '';
+    setModuleMessage(usageError, warning, warning ? 'warning' : 'error');
     updatedAt.textContent = `更新：${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
   } catch (error) {
     if (sequence !== state.usageSequence) return;

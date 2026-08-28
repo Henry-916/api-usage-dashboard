@@ -58,21 +58,42 @@ class DashboardService:
             return await self.refresh()
         return sorted(rows, key=lambda row: self._provider_order.get(row["provider"], len(self._provider_order)))
 
-    async def recent_usage(self, *, limit: int = 40) -> list[dict]:
+    async def recent_usage(self, *, limit: int = 40) -> dict:
+        """Return recent usage records with partial-failure envelope.
+
+        At least one provider must succeed; all providers failing raises
+        ``AnalyticsUnavailable`` (mapped to HTTP 503 by the route).  A
+        successful provider that simply has no records still counts as a
+        success, so ``items`` may be empty while ``partial`` is ``False``.
+        """
         per_provider = min(max(limit, 1), 100)
-        async def safe_fetch(client: UsageProviderClient):
+
+        async def one(cfg: ProviderConfig):
+            client = self.clients[cfg.slug]
             try:
-                return await client.get_recent_usage(limit=per_provider)
-            except Exception:
-                return []
-        groups = await asyncio.gather(*(safe_fetch(client) for client in self.clients.values()))
-        records = [record for group in groups for record in group]
-        def sort_key(record):
-            raw = record.created_at or ""
+                value = await client.get_recent_usage(limit=per_provider)
+                return cfg, value, None
+            except Exception as exc:
+                return cfg, None, str(exc)
+
+        raw = await asyncio.gather(*(one(cfg) for cfg in self.providers))
+        statuses: list[dict] = []
+        successes: list[tuple[ProviderConfig, list[UsageRecord]]] = []
+        for cfg, value, error in raw:
+            ok = error is None
+            statuses.append({"slug": cfg.slug, "ok": ok, "error": error})
+            if ok and value is not None:
+                successes.append((cfg, value))
+
+        records = [record for _, provider_records in successes for record in provider_records]
+
+        def sort_key(record: UsageRecord) -> float:
+            raw_ts = record.created_at or ""
             try:
-                return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+                return datetime.fromisoformat(raw_ts.replace("Z", "+00:00")).timestamp()
             except (TypeError, ValueError):
                 return 0.0
+
         records.sort(key=sort_key, reverse=True)
         result = []
         for record in records[:limit]:
@@ -81,7 +102,14 @@ class DashboardService:
             item["currency_label"] = cfg.currency_label if cfg else None
             item["cost_group"] = cfg.cost_group if cfg else None
             result.append(item)
-        return result
+
+        envelope = {
+            "items": result,
+            "partial": any(not item["ok"] for item in statuses),
+            "providers": statuses,
+        }
+        self._ensure_available(envelope=envelope, successes=successes)
+        return envelope
 
     def provider_status(self) -> list[dict]:
         auth_by_slug = {item["slug"]: item for item in self.auth_manager.status()}
