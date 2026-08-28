@@ -1,59 +1,642 @@
 'use strict';
-const renderUsageWithCostGroup=renderUsage;
-renderUsage=items=>renderUsageWithCostGroup(items.map(item=>({...item,cost_group:item.group})));
 
-const cards=document.querySelector('#cards'),authPanel=document.querySelector('#authPanel'),usageBody=document.querySelector('#usageBody'),usagePagination=document.querySelector('#usagePagination'),usagePaginationSummary=document.querySelector('#usagePaginationSummary'),usagePageNumbers=document.querySelector('#usagePageNumbers'),usagePrevPage=document.querySelector('#usagePrevPage'),usageNextPage=document.querySelector('#usageNextPage'),usageModelFilter=document.querySelector('#usageModelFilter'),modelBody=document.querySelector('#modelBody'),refreshBtn=document.querySelector('#refreshBtn'),updatedAt=document.querySelector('#updatedAt'),notice=document.querySelector('#notice'),modelError=document.querySelector('#modelError'),trendError=document.querySelector('#trendError'),usageError=document.querySelector('#usageError'),modelRange=document.querySelector('#modelRange'),trendRange=document.querySelector('#trendRange'),modelSelect=document.querySelector('#modelSelect'),modeTokenBtn=document.querySelector('#modeTokenBtn'),modeCostBtn=document.querySelector('#modeCostBtn'),modelEmpty=document.querySelector('#modelEmpty'),trendEmpty=document.querySelector('#trendEmpty'),modelCanvas=document.querySelector('#modelChart'),trendCanvas=document.querySelector('#trendChart'),trendBox=document.querySelector('.trend-box');
-const state={modelResponse:null,modelMode:'token',selectedModel:null,trendController:null,trendSequence:0,trendLoadingTimer:null,modelTableAnimationTimer:null,usageItems:[],usagePage:1,usagePageSize:10,usageSequence:0,usageModelFilter:''};
-const STORAGE_MODEL_KEY='api-usage-dashboard.selected-trend-model';
-const summaryCost=document.querySelector('#summaryCost'),summaryRequests=document.querySelector('#summaryRequests'),summaryTokens=document.querySelector('#summaryTokens');
-const isFiniteNumber=value=>value!==null&&value!==''&&Number.isFinite(Number(value));
-const isYuanLabel=label=>['credits','¥','￥','cny'].includes(String(label??'').trim().toLowerCase());
-const fmtCurrency=(value,label,digits=4)=>{if(!isFiniteNumber(value))return'—';const amount=Number(value).toFixed(digits);return isYuanLabel(label)?`￥${amount}`:`${amount} ${label||''}`.trim();};
-const fmtNum=value=>isFiniteNumber(value)?new Intl.NumberFormat('zh-CN').format(Number(value)):'—';
-const fmtCompact=value=>{if(!isFiniteNumber(value))return'—';const n=Number(value),a=Math.abs(n);if(a>=1e9)return`${(n/1e9).toFixed(2)}B`;if(a>=1e6)return`${(n/1e6).toFixed(2)}M`;if(a>=1e3)return`${(n/1e3).toFixed(2)}K`;return new Intl.NumberFormat('zh-CN').format(n);};
-const fmtMoney=(value,label)=>fmtCurrency(value,label,4);
-const fmtTime=value=>{if(!value)return'—';const d=new Date(value);return Number.isNaN(d.getTime())?String(value):d.toLocaleString('zh-CN',{hour12:false});};
-const esc=value=>String(value??'—').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
-function setModuleMessage(element,text='',kind='error'){element.textContent=text;element.classList.toggle('hidden',!text);element.classList.toggle('warning',Boolean(text)&&kind==='warning');}
-function providerWarning(response){const failed=(response?.providers||[]).filter(item=>!item.ok);return failed.length?`部分站点不可用：${failed.map(item=>`${item.slug}（${item.error||'unknown'}）`).join('、')}`:'';}
-function fmtRange(range){return range?`${range.start_date} 00:00 → ${range.end_date} 当前 · ${range.timezone||''}`:'';}
-function fmtReasoning(value){const raw=String(value??'').trim();if(!raw)return'—';const key=raw.toLowerCase();return({low:'Low',medium:'Medium',high:'High',xhigh:'XHigh','x-high':'XHigh',max:'Max',maximum:'Max',minimal:'Minimal',none:'None'})[key]||raw;}
-function beginTrendSwitch(sequence){clearTimeout(state.trendLoadingTimer);modelSelect.setAttribute('aria-busy','true');state.trendLoadingTimer=setTimeout(()=>{if(sequence===state.trendSequence)trendBox.classList.add('is-switching');},90);}
-function endTrendSwitch(sequence,animate=false){if(sequence!==state.trendSequence)return;clearTimeout(state.trendLoadingTimer);state.trendLoadingTimer=null;modelSelect.removeAttribute('aria-busy');trendBox.classList.remove('is-switching');if(!animate)return;trendBox.classList.remove('trend-refreshed');void trendBox.offsetWidth;trendBox.classList.add('trend-refreshed');setTimeout(()=>{if(sequence===state.trendSequence)trendBox.classList.remove('trend-refreshed');},360);}
-async function getJSON(url,options={}){const response=await fetch(url,options);let data=null;try{data=await response.json();}catch(_){data=null;}if(!response.ok){const failed=Array.isArray(data?.providers)?data.providers.filter(item=>!item.ok).map(item=>`${item.slug}: ${item.error||'failed'}`).join('; '):'';const detail=failed||data?.detail||`${response.status} ${response.statusText}`;throw new Error(typeof detail==='string'?detail:JSON.stringify(detail));}return data;}
-function renderAuth(items){authPanel.innerHTML=items.map(item=>{const ready=item.authenticated&&(!item.requires_device_id||item.device_id_captured);const detail=ready?`已捕获登录态${item.captured_at?` · ${esc(fmtTime(item.captured_at))}`:''}`:item.authenticated?'已捕获 Bearer，但缺少设备标识':'需要在本地浏览器登录';return`<article class="auth-row"><div class="auth-copy"><span class="status ${ready?'':'bad'}"></span><div><strong>${esc(item.name)}</strong><span>${detail}</span></div></div><button class="secondary login-btn" data-provider="${esc(item.slug)}">${ready?'打开后台':'登录'}</button></article>`;}).join('');document.querySelectorAll('.login-btn').forEach(button=>button.addEventListener('click',async()=>{button.disabled=true;try{await getJSON(`/api/auth/open/${encodeURIComponent(button.dataset.provider)}`,{method:'POST'});notice.textContent='浏览器已切到对应站点。完成登录后，网页会自动捕获新的登录态；再点“刷新数据”即可。';notice.classList.remove('hidden');setTimeout(loadProviderStatus,2500);}catch(error){notice.textContent=`打开登录页失败：${error.message}`;notice.classList.remove('hidden');}finally{button.disabled=false;}}));}
-async function loadProviderStatus(){try{const providers=await getJSON('/api/providers');renderAuth(providers);const missing=providers.filter(item=>!item.authenticated||(item.requires_device_id&&!item.device_id_captured));if(missing.length){notice.textContent=`等待登录：${missing.map(item=>item.name).join('、')}。点击“登录”，在本地 Chromium 中完成登录即可。`;notice.classList.remove('hidden');}else if(!notice.textContent.includes('浏览器已切到'))notice.classList.add('hidden');}catch(error){notice.textContent=`登录状态加载失败：${error.message}`;notice.classList.remove('hidden');}}
-function renderCards(items){cards.innerHTML=items.map(item=>{const cost=item.today_actual_cost??item.today_cost,hasError=Boolean(item.error);return`<article class="card"><div class="card-top"><div><p class="eyebrow">${esc(item.provider)}</p><h2>${esc(item.provider_name)}</h2></div><span class="status ${hasError?'bad':''}"></span></div><div class="balance">${fmtMoney(item.balance,item.currency_label)}</div><div class="muted">当前余额</div><div class="metric-grid"><div class="metric"><span>今日消费</span><strong>${fmtMoney(cost,item.currency_label)}</strong></div><div class="metric"><span>今日请求</span><strong>${fmtNum(item.today_requests)}</strong></div><div class="metric"><span>RPM / TPM</span><strong>${fmtNum(item.rpm)} / ${fmtNum(item.tpm)}</strong></div><div class="metric"><span>今日 Token</span><strong>${fmtCompact(item.today_tokens)}</strong></div></div>${hasError?`<div class="error">${esc(item.error)}</div>`:''}</article>`;}).join('');}
-function renderSummaryCard(items){const validItems=items.filter(item=>!item.error);const sumField=field=>{const values=validItems.map(item=>item[field]).filter(isFiniteNumber).map(Number);return values.length?values.reduce((sum,value)=>sum+value,0):null;};const costs=validItems.map(item=>item.today_actual_cost??item.today_cost).filter(isFiniteNumber).map(Number);const totalCost=costs.length?costs.reduce((sum,value)=>sum+value,0):null;const costItem=validItems.find(item=>isFiniteNumber(item.today_actual_cost??item.today_cost));summaryCost.textContent=fmtMoney(totalCost,costItem?.currency_label||'￥');summaryRequests.textContent=fmtNum(sumField('today_requests'));summaryTokens.textContent=fmtCompact(sumField('today_tokens'));}
-async function loadAccountCards(){try{const items=await getJSON('/api/dashboard');renderSummaryCard(items);renderCards(items);}catch(error){notice.textContent=`账户卡片加载失败：${error.message}`;notice.classList.remove('hidden');}}
-const fmtLatency=value=>{if(!isFiniteNumber(value))return'—';const milliseconds=Number(value);return milliseconds>=1000?`${(milliseconds/1000).toFixed(2)}s`:`${Math.round(milliseconds)}ms`;};
-const tokenIcon=kind=>({input:'<svg class="usage-token-icon usage-token-icon-input" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3"></path></svg>',output:'<svg class="usage-token-icon usage-token-icon-output" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10l7-7m0 0l7 7m-7-7v18"></path></svg>',cache:'<svg class="usage-token-icon usage-token-icon-cache" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"></path></svg>'}[kind]||'');
-function usagePageCount(total){return Math.max(1,Math.ceil(total/state.usagePageSize));}
-const renderUsagePaginationBase=renderUsagePagination;
-renderUsagePagination=total=>renderUsagePaginationBase(total?filteredUsageItems().length:0);
-function clampUsagePage(page,total){const pages=usagePageCount(total);return Math.min(Math.max(1,page||1),pages);}
-function usageModelName(item){return String(item?.model??'').trim();}
-function filteredUsageItems(items=state.usageItems){const selected=state.usageModelFilter;return selected?items.filter(item=>usageModelName(item)===selected):items;}
-function uniqueUsageModels(items){return [...new Set(items.map(usageModelName).filter(Boolean))].sort((left,right)=>left.toLowerCase().localeCompare(right.toLowerCase(),'zh-CN')||left.localeCompare(right));}
-function syncUsageModelFilter(items){const models=uniqueUsageModels(items);if(state.usageModelFilter&&!models.includes(state.usageModelFilter))state.usageModelFilter='';usageModelFilter.innerHTML=`<option value="">全部模型</option>${models.map(model=>`<option value="${esc(model)}">${esc(model)}</option>`).join('')}`;usageModelFilter.value=state.usageModelFilter;usageModelFilter.disabled=!items.length;}
-function renderUsagePagination(total){const pages=usagePageCount(total),page=state.usagePage,start=total?((page-1)*state.usagePageSize)+1:0,end=Math.min(page*state.usagePageSize,total);usagePagination.classList.toggle('is-empty',!total);usagePaginationSummary.textContent=total?`显示 ${start} 至 ${end}，共 ${total} 条`:'暂无调用数据';usagePrevPage.disabled=page<=1||!total;usageNextPage.disabled=page>=pages||!total;usagePrevPage.dataset.usagePage=String(page-1);usageNextPage.dataset.usagePage=String(page+1);usagePageNumbers.innerHTML=total?Array.from({length:pages},(_,index)=>{const current=index+1,active=current===page?' active':'';return`<button type="button" class="usage-page-btn usage-page-num${active}" data-usage-page="${current}" aria-label="第 ${current} 页"${current===page?' aria-current="page"':''}>${current}</button>`;}).join(''):'';}
-function renderUsage(items){const rows=Array.isArray(items)?items:[];state.usageItems=rows;syncUsageModelFilter(rows);const visible=filteredUsageItems(rows);state.usagePage=clampUsagePage(state.usagePage,visible.length);if(!visible.length){usageBody.innerHTML=`<tr><td colspan="7" class="muted">${rows.length?'当前模型暂无调用数据。':'暂无调用数据。'}</td></tr>`;renderUsagePagination(0);return;}const start=(state.usagePage-1)*state.usagePageSize,pageItems=visible.slice(start,start+state.usagePageSize);usageBody.innerHTML=pageItems.map(item=>{const hasCacheRead=isFiniteNumber(item.cache_read_tokens),hasCacheCreation=isFiniteNumber(item.cache_creation_tokens),cache=hasCacheRead||hasCacheCreation?Number(item.cache_read_tokens||0)+Number(item.cache_creation_tokens||0):null,cost=fmtCurrency(item.actual_cost,item.currency_label,5);return`<tr><td><div class="usage-site">${esc(item.provider_name)}</div><span class="usage-group">${esc(item.cost_group)}</span></td><td class="model" title="${esc(item.model)}">${esc(item.model)}</td><td>${esc(fmtReasoning(item.reasoning_effort))}</td><td><div class="usage-tokens"><div class="usage-token-line"><span class="usage-token-item" title="输入 Token">${tokenIcon('input')}<span class="tabular-nums">${fmtNum(item.input_tokens)}</span></span><span class="usage-token-item" title="输出 Token">${tokenIcon('output')}<span class="tabular-nums">${fmtNum(item.output_tokens)}</span></span></div><div class="usage-token-line"><span class="usage-token-item" title="缓存 Token">${tokenIcon('cache')}<span class="tabular-nums">${fmtNum(cache)}</span></span><span class="usage-info" tabindex="0" aria-label="缓存 Token 明细"><svg aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M11.25 11.25l.041-.02a.75.75 0 011.063.852l-.708 2.836a.75.75 0 001.063.853l.041-.021M21 12a9 9 0 11-18 0 9 9 0 11-18 0zm-9-3.75h.008v.008H12V8.25z"></path></svg><span class="usage-tooltip" role="tooltip"><strong>缓存 Token 明细</strong><span><span>缓存创建</span><span class="tabular-nums">${fmtNum(item.cache_creation_tokens)}</span></span><span><span>缓存读取</span><span class="tabular-nums">${fmtNum(item.cache_read_tokens)}</span></span></span></span></div></div></td><td class="usage-cost">${esc(cost)}</td><td><div class="usage-latency"><div><span class="usage-latency-label">首字</span><span class="usage-latency-value usage-latency-first">${esc(fmtLatency(item.first_token_ms))}</span></div><div><span class="usage-latency-label">总耗时</span><span class="usage-latency-value usage-latency-total">${esc(fmtLatency(item.duration_ms))}</span></div></div></td><td class="usage-time">${esc(fmtTime(item.created_at))}</td></tr>`;}).join('');renderUsagePagination(rows.length);}
-async function loadRecentUsage({resetPage=false}={}){const sequence=++state.usageSequence;try{const items=await getJSON('/api/usage?limit=50');if(sequence!==state.usageSequence)return;if(resetPage)state.usagePage=1;renderUsage(items);setModuleMessage(usageError);updatedAt.textContent=`更新：${new Date().toLocaleTimeString('zh-CN',{hour12:false})}`;}catch(error){if(sequence!==state.usageSequence)return;setModuleMessage(usageError,`最近调用加载失败：${error.message}`);}}
-usagePagination.addEventListener('click',event=>{const button=event.target.closest('[data-usage-page]');if(!button||button.disabled)return;const page=Number(button.dataset.usagePage);if(!Number.isInteger(page)||page===state.usagePage)return;state.usagePage=clampUsagePage(page,filteredUsageItems().length);renderUsage(state.usageItems);});
-usageModelFilter.addEventListener('change',()=>{state.usageModelFilter=usageModelFilter.value;state.usagePage=1;renderUsage(state.usageItems);});
-function formatCostGroups(costs,key){if(!Array.isArray(costs)||!costs.length)return'—';return costs.map(cost=>{const value=cost?.[key],labels=Array.isArray(cost.labels)?cost.labels:[],label=labels[0]||(String(cost.group||'').toUpperCase()==='CNY'?'￥':''),text=fmtCurrency(value,label,5),showGroup=String(cost.group||'').toUpperCase()!=='CNY';return`<span class="cost-line">${showGroup?`<small>${esc(cost.group)}</small>`:''}${esc(text)}</span>`;}).join('');}
-function modelActualCost(item){if(!Array.isArray(item.costs))return null;const actuals=item.costs.map(cost=>cost?.actual).filter(isFiniteNumber).map(Number);return actuals.length?actuals.reduce((sum,value)=>sum+value,0):null;}
-function sortModelItems(items){return items.map((item,index)=>{const value=state.modelMode==='cost'?modelActualCost(item):Number(item.total_tokens);return{item,index,value:Number.isFinite(value)?value:state.modelMode==='cost'?null:0};}).sort((left,right)=>{if(left.value===null&&right.value!==null)return 1;if(left.value!==null&&right.value===null)return-1;if(left.value!==null&&right.value!==null&&left.value!==right.value)return right.value-left.value;const leftName=String(left.item.model??'');const rightName=String(right.item.model??'');return leftName.toLowerCase().localeCompare(rightName.toLowerCase())||leftName.localeCompare(rightName)||left.index-right.index;}).map(entry=>entry.item);}
-function animateModelTable(){clearTimeout(state.modelTableAnimationTimer);modelBody.classList.remove('model-sort-transition');void modelBody.offsetWidth;modelBody.classList.add('model-sort-transition');state.modelTableAnimationTimer=setTimeout(()=>{modelBody.classList.remove('model-sort-transition');state.modelTableAnimationTimer=null;},420);}
-function renderModelTable(items,{animate=false}={}){const sortedItems=sortModelItems(items);if(!sortedItems.length){modelBody.innerHTML='<tr><td colspan="4" class="muted">暂无模型用量数据。</td></tr>';}else{modelBody.innerHTML=sortedItems.map(item=>`<tr><td class="model">${esc(item.model)}</td><td>${fmtNum(item.requests)}</td><td>${fmtCompact(item.total_tokens)}</td><td>${formatCostGroups(item.costs,'actual')}</td></tr>`).join('');}if(animate)animateModelTable();}
-function renderModelChart(){const response=state.modelResponse;if(!response)return;const rendered=window.DashboardCharts.renderModelDistribution(modelCanvas,sortModelItems(response.items||[]),state.modelMode);modelEmpty.classList.toggle('hidden',rendered);}
-function renderModelViews({animate=false}={}){const items=state.modelResponse?.items||[];renderModelTable(items,{animate});renderModelChart();}
-function updateModelModeControls(){const comparable=Boolean(state.modelResponse?.cost_capability?.comparable);modeCostBtn.disabled=!comparable;modeCostBtn.title=comparable?'':'多个站点的成本单位尚未确认可直接比较';if(!comparable&&state.modelMode==='cost')state.modelMode='token';modeTokenBtn.classList.toggle('active',state.modelMode==='token');modeCostBtn.classList.toggle('active',state.modelMode==='cost');}
-function chooseModel(response){const available=new Set((response.items||[]).map(item=>item.model)),stored=localStorage.getItem(STORAGE_MODEL_KEY);if(stored&&available.has(stored))return stored;if(stored)localStorage.removeItem(STORAGE_MODEL_KEY);if(response.recommended_model&&available.has(response.recommended_model))return response.recommended_model;return response.items?.[0]?.model||null;}
-function renderModelSelect(items,selected){modelSelect.innerHTML=items.map(item=>`<option value="${esc(item.model)}">${esc(item.model)}</option>`).join('');modelSelect.disabled=!items.length;if(selected)modelSelect.value=selected;}
-async function loadModels({loadTrendAfter=true}={}){try{const response=await getJSON('/api/analytics/models');state.modelResponse=response;modelRange.textContent=fmtRange(response.range);updateModelModeControls();renderModelViews();const warning=response.partial?providerWarning(response):'';setModuleMessage(modelError,warning,warning?'warning':'error');const selected=chooseModel(response);state.selectedModel=selected;renderModelSelect(response.items||[],selected);if(selected)localStorage.setItem(STORAGE_MODEL_KEY,selected);if(loadTrendAfter&&selected)await loadTrend(selected);if(!selected){window.DashboardCharts.destroyTrend();trendEmpty.classList.remove('hidden');trendRange.textContent='';}}catch(error){setModuleMessage(modelError,`模型分布加载失败：${error.message}`);}}
-async function loadTrend(model){if(!model)return;if(state.trendController)state.trendController.abort();const controller=new AbortController();state.trendController=controller;const sequence=++state.trendSequence;let updated=false;beginTrendSwitch(sequence);try{const response=await getJSON(`/api/analytics/token-trend?model=${encodeURIComponent(model)}`,{signal:controller.signal});if(sequence!==state.trendSequence)return;trendRange.textContent=fmtRange(response.range);const warning=response.partial?providerWarning(response):'';setModuleMessage(trendError,warning,warning?'warning':'error');const rendered=window.DashboardCharts.renderTokenTrend(trendCanvas,response.items||[]);trendEmpty.classList.toggle('hidden',rendered);updated=true;}catch(error){if(error.name==='AbortError'||sequence!==state.trendSequence)return;setModuleMessage(trendError,`Token 趋势加载失败：${error.message}`);}finally{endTrendSwitch(sequence,updated);}}
-modeTokenBtn.addEventListener('click',()=>{if(state.modelMode==='token')return;state.modelMode='token';updateModelModeControls();renderModelViews({animate:true});});modeCostBtn.addEventListener('click',()=>{if(modeCostBtn.disabled||state.modelMode==='cost')return;state.modelMode='cost';updateModelModeControls();renderModelViews({animate:true});});modelSelect.addEventListener('change',()=>{const model=modelSelect.value;state.selectedModel=model;if(model)localStorage.setItem(STORAGE_MODEL_KEY,model);loadTrend(model);});
-async function initialLoad(){await Promise.allSettled([loadProviderStatus(),loadAccountCards(),loadRecentUsage({resetPage:true}),loadModels()]);}
-refreshBtn.addEventListener('click',async()=>{refreshBtn.disabled=true;refreshBtn.textContent='刷新中…';try{try{await getJSON('/api/refresh',{method:'POST'});}catch(error){notice.textContent=`账户快照刷新失败：${error.message}`;notice.classList.remove('hidden');}await Promise.allSettled([loadProviderStatus(),loadAccountCards(),loadRecentUsage({resetPage:true}),loadModels()]);}finally{refreshBtn.disabled=false;refreshBtn.textContent='刷新数据';}});
-initialLoad();setInterval(()=>{Promise.allSettled([loadProviderStatus(),loadAccountCards(),loadRecentUsage()]);},60_000);
+// DOM Selectors
+const cards = document.querySelector('#cards');
+const authPanel = document.querySelector('#authPanel');
+const usageBody = document.querySelector('#usageBody');
+const usagePagination = document.querySelector('#usagePagination');
+const usagePaginationSummary = document.querySelector('#usagePaginationSummary');
+const usagePageNumbers = document.querySelector('#usagePageNumbers');
+const usagePrevPage = document.querySelector('#usagePrevPage');
+const usageNextPage = document.querySelector('#usageNextPage');
+const usageModelFilter = document.querySelector('#usageModelFilter');
+const modelBody = document.querySelector('#modelBody');
+const refreshBtn = document.querySelector('#refreshBtn');
+const updatedAt = document.querySelector('#updatedAt');
+const notice = document.querySelector('#notice');
+const modelError = document.querySelector('#modelError');
+const trendError = document.querySelector('#trendError');
+const usageError = document.querySelector('#usageError');
+const modelRange = document.querySelector('#modelRange');
+const trendRange = document.querySelector('#trendRange');
+const modelSelect = document.querySelector('#modelSelect');
+const modeTokenBtn = document.querySelector('#modeTokenBtn');
+const modeCostBtn = document.querySelector('#modeCostBtn');
+const modelEmpty = document.querySelector('#modelEmpty');
+const trendEmpty = document.querySelector('#trendEmpty');
+const modelCanvas = document.querySelector('#modelChart');
+const trendCanvas = document.querySelector('#trendChart');
+const trendBox = document.querySelector('.trend-box');
+
+const summaryCost = document.querySelector('#summaryCost');
+const summaryRequests = document.querySelector('#summaryRequests');
+const summaryTokens = document.querySelector('#summaryTokens');
+
+// State
+const state = {
+  modelResponse: null,
+  modelMode: 'token',
+  selectedModel: null,
+  trendController: null,
+  trendSequence: 0,
+  trendLoadingTimer: null,
+  modelTableAnimationTimer: null,
+  usageItems: [],
+  usagePage: 1,
+  usagePageSize: 10,
+  usageSequence: 0,
+  usageModelFilter: ''
+};
+
+const STORAGE_MODEL_KEY = 'api-usage-dashboard.selected-trend-model';
+
+// Formatters
+const isFiniteNumber = value => value !== null && value !== '' && Number.isFinite(Number(value));
+const isYuanLabel = label => ['credits', '¥', '￥', 'cny'].includes(String(label ?? '').trim().toLowerCase());
+
+const fmtCurrency = (value, label, digits = 4) => {
+  if (!isFiniteNumber(value)) return '—';
+  const amount = Number(value).toFixed(digits);
+  return isYuanLabel(label) ? `￥${amount}` : `${amount} ${label || ''}`.trim();
+};
+
+const fmtNum = value => isFiniteNumber(value) ? new Intl.NumberFormat('zh-CN').format(Number(value)) : '—';
+
+const fmtCompact = value => {
+  if (!isFiniteNumber(value)) return '—';
+  const n = Number(value);
+  const a = Math.abs(n);
+  if (a >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+  if (a >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+  if (a >= 1e3) return `${(n / 1e3).toFixed(2)}K`;
+  return new Intl.NumberFormat('zh-CN').format(n);
+};
+
+const fmtMoney = (value, label) => fmtCurrency(value, label, 4);
+
+const fmtTime = value => {
+  if (!value) return '—';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString('zh-CN', { hour12: false });
+};
+
+const esc = value => String(value ?? '—').replace(/[&<>"']/g, ch => ({
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;'
+}[ch]));
+
+function setModuleMessage(element, text = '', kind = 'error') {
+  element.textContent = text;
+  element.classList.toggle('hidden', !text);
+  element.classList.toggle('warning', Boolean(text) && kind === 'warning');
+}
+
+function providerWarning(response) {
+  const failed = (response?.providers || []).filter(item => !item.ok);
+  return failed.length ? `部分站点不可用：${failed.map(item => `${item.slug}（${item.error || 'unknown'}）`).join('、')}` : '';
+}
+
+function fmtRange(range) {
+  return range ? `${range.start_date} 00:00 → ${range.end_date} 当前 · ${range.timezone || ''}` : '';
+}
+
+function fmtReasoning(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '—';
+  const key = raw.toLowerCase();
+  const map = {
+    low: 'Low',
+    medium: 'Medium',
+    high: 'High',
+    xhigh: 'XHigh',
+    'x-high': 'XHigh',
+    max: 'Max',
+    maximum: 'Max',
+    minimal: 'Minimal',
+    none: 'None'
+  };
+  const label = map[key] || raw;
+  return `<span class="usage-reasoning usage-reasoning-${esc(key)}">${esc(label)}</span>`;
+}
+
+function fmtLatency(value) {
+  if (!isFiniteNumber(value)) return '—';
+  const milliseconds = Number(value);
+  return milliseconds >= 1000 ? `${(milliseconds / 1000).toFixed(2)}s` : `${Math.round(milliseconds)}ms`;
+}
+
+const tokenIcon = kind => ({
+  input: '<svg class="usage-token-icon usage-token-icon-input" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3"></path></svg>',
+  output: '<svg class="usage-token-icon usage-token-icon-output" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10l7-7m0 0l7 7m-7-7v18"></path></svg>',
+  cache: '<svg class="usage-token-icon usage-token-icon-cache" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4"></path></svg>'
+}[kind] || '');
+
+function beginTrendSwitch(sequence) {
+  clearTimeout(state.trendLoadingTimer);
+  modelSelect.setAttribute('aria-busy', 'true');
+  state.trendLoadingTimer = setTimeout(() => {
+    if (sequence === state.trendSequence) trendBox.classList.add('is-switching');
+  }, 90);
+}
+
+function endTrendSwitch(sequence, animate = false) {
+  if (sequence !== state.trendSequence) return;
+  clearTimeout(state.trendLoadingTimer);
+  state.trendLoadingTimer = null;
+  modelSelect.removeAttribute('aria-busy');
+  trendBox.classList.remove('is-switching');
+  if (!animate) return;
+  trendBox.classList.remove('trend-refreshed');
+  void trendBox.offsetWidth;
+  trendBox.classList.add('trend-refreshed');
+  setTimeout(() => {
+    if (sequence === state.trendSequence) trendBox.classList.remove('trend-refreshed');
+  }, 360);
+}
+
+async function getJSON(url, options = {}) {
+  const response = await fetch(url, options);
+  let data = null;
+  try {
+    data = await response.json();
+  } catch (_) {
+    data = null;
+  }
+  if (!response.ok) {
+    const failed = Array.isArray(data?.providers)
+      ? data.providers.filter(item => !item.ok).map(item => `${item.slug}: ${item.error || 'failed'}`).join('; ')
+      : '';
+    const detail = failed || data?.detail || `${response.status} ${response.statusText}`;
+    throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
+  }
+  return data;
+}
+
+// Render Auth Panel
+function renderAuth(items) {
+  authPanel.innerHTML = items.map(item => {
+    const ready = item.authenticated && (!item.requires_device_id || item.device_id_captured);
+    const detail = ready
+      ? `已就绪${item.captured_at ? ` · ${esc(fmtTime(item.captured_at))}` : ''}`
+      : item.authenticated ? '已捕获 Bearer，但缺少设备标识' : '需在本地浏览器登录';
+    return `<article class="auth-row">
+      <div class="auth-copy">
+        <span class="status ${ready ? '' : 'bad'}"></span>
+        <div>
+          <strong>${esc(item.name)}</strong>
+          <span>${detail}</span>
+        </div>
+      </div>
+      <button class="secondary login-btn" data-provider="${esc(item.slug)}">${ready ? '打开后台' : '登录'}</button>
+    </article>`;
+  }).join('');
+
+  document.querySelectorAll('.login-btn').forEach(button => button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      await getJSON(`/api/auth/open/${encodeURIComponent(button.dataset.provider)}`, { method: 'POST' });
+      notice.textContent = '浏览器已切到对应站点。完成登录后，网页会自动捕获新的登录态；再点“刷新数据”即可。';
+      notice.classList.remove('hidden');
+      setTimeout(loadProviderStatus, 2500);
+    } catch (error) {
+      notice.textContent = `打开登录页失败：${error.message}`;
+      notice.classList.remove('hidden');
+    } finally {
+      button.disabled = false;
+    }
+  }));
+}
+
+async function loadProviderStatus() {
+  try {
+    const providers = await getJSON('/api/providers');
+    renderAuth(providers);
+    const missing = providers.filter(item => !item.authenticated || (item.requires_device_id && !item.device_id_captured));
+    if (missing.length) {
+      notice.textContent = `等待登录：${missing.map(item => item.name).join('、')}。点击“登录”，在本地 Chromium 中完成登录即可。`;
+      notice.classList.remove('hidden');
+    } else if (!notice.textContent.includes('浏览器已切到')) {
+      notice.classList.add('hidden');
+    }
+  } catch (error) {
+    notice.textContent = `登录状态加载失败：${error.message}`;
+    notice.classList.remove('hidden');
+  }
+}
+
+// Render Provider Cards
+function renderCards(items) {
+  cards.innerHTML = items.map(item => {
+    const cost = item.today_actual_cost ?? item.today_cost;
+    const hasError = Boolean(item.error);
+    return `<article class="card">
+      <div class="card-top">
+        <div>
+          <p class="eyebrow">${esc(item.provider)}</p>
+          <h2>${esc(item.provider_name)}</h2>
+        </div>
+        <span class="status ${hasError ? 'bad' : ''}"></span>
+      </div>
+      <div class="balance">${fmtMoney(item.balance, item.currency_label)}</div>
+      <div class="muted">当前余额</div>
+      <div class="metric-grid">
+        <div class="metric"><span>今日消费</span><strong>${fmtMoney(cost, item.currency_label)}</strong></div>
+        <div class="metric"><span>今日请求</span><strong>${fmtNum(item.today_requests)}</strong></div>
+        <div class="metric"><span>RPM / TPM</span><strong>${fmtNum(item.rpm)} / ${fmtNum(item.tpm)}</strong></div>
+        <div class="metric"><span>今日 Token</span><strong>${fmtCompact(item.today_tokens)}</strong></div>
+      </div>
+      ${hasError ? `<div class="error">${esc(item.error)}</div>` : ''}
+    </article>`;
+  }).join('');
+}
+
+// Render Summary Card
+function renderSummaryCard(items) {
+  const validItems = items.filter(item => !item.error);
+  const sumField = field => {
+    const values = validItems.map(item => item[field]).filter(isFiniteNumber).map(Number);
+    return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
+  };
+  const costs = validItems.map(item => item.today_actual_cost ?? item.today_cost).filter(isFiniteNumber).map(Number);
+  const totalCost = costs.length ? costs.reduce((sum, value) => sum + value, 0) : null;
+  const costItem = validItems.find(item => isFiniteNumber(item.today_actual_cost ?? item.today_cost));
+  summaryCost.textContent = fmtMoney(totalCost, costItem?.currency_label || '￥');
+  summaryRequests.textContent = fmtNum(sumField('today_requests'));
+  summaryTokens.textContent = fmtCompact(sumField('today_tokens'));
+}
+
+async function loadAccountCards() {
+  try {
+    const items = await getJSON('/api/dashboard');
+    renderSummaryCard(items);
+    renderCards(items);
+  } catch (error) {
+    notice.textContent = `账户卡片加载失败：${error.message}`;
+    notice.classList.remove('hidden');
+  }
+}
+
+// Recent Usage Table & Pagination
+function usagePageCount(total) {
+  return Math.max(1, Math.ceil(total / state.usagePageSize));
+}
+
+function clampUsagePage(page, total) {
+  const pages = usagePageCount(total);
+  return Math.min(Math.max(1, page || 1), pages);
+}
+
+function usageModelName(item) {
+  return String(item?.model ?? '').trim();
+}
+
+function filteredUsageItems(items = state.usageItems) {
+  const selected = state.usageModelFilter;
+  return selected ? items.filter(item => usageModelName(item) === selected) : items;
+}
+
+function uniqueUsageModels(items) {
+  return [...new Set(items.map(usageModelName).filter(Boolean))].sort((left, right) =>
+    left.toLowerCase().localeCompare(right.toLowerCase(), 'zh-CN') || left.localeCompare(right)
+  );
+}
+
+function syncUsageModelFilter(items) {
+  const models = uniqueUsageModels(items);
+  if (state.usageModelFilter && !models.includes(state.usageModelFilter)) state.usageModelFilter = '';
+  usageModelFilter.innerHTML = `<option value="">全部模型</option>${models.map(model => `<option value="${esc(model)}">${esc(model)}</option>`).join('')}`;
+  usageModelFilter.value = state.usageModelFilter;
+  usageModelFilter.disabled = !items.length;
+}
+
+function renderUsagePagination(total) {
+  const pages = usagePageCount(total);
+  const page = state.usagePage;
+  const start = total ? ((page - 1) * state.usagePageSize) + 1 : 0;
+  const end = Math.min(page * state.usagePageSize, total);
+  usagePagination.classList.toggle('is-empty', !total);
+  usagePaginationSummary.textContent = total ? `显示 ${start} 至 ${end}，共 ${total} 条` : '暂无调用数据';
+  usagePrevPage.disabled = page <= 1 || !total;
+  usageNextPage.disabled = page >= pages || !total;
+  usagePrevPage.dataset.usagePage = String(page - 1);
+  usageNextPage.dataset.usagePage = String(page + 1);
+  usagePageNumbers.innerHTML = total ? Array.from({ length: pages }, (_, index) => {
+    const current = index + 1;
+    const active = current === page ? ' active' : '';
+    return `<button type="button" class="usage-page-btn usage-page-num${active}" data-usage-page="${current}" aria-label="第 ${current} 页"${current === page ? ' aria-current="page"' : ''}>${current}</button>`;
+  }).join('') : '';
+}
+
+function renderUsage(items) {
+  const rows = Array.isArray(items) ? items : [];
+  state.usageItems = rows.map(item => ({ ...item, cost_group: item.cost_group ?? item.group }));
+  syncUsageModelFilter(state.usageItems);
+  const visible = filteredUsageItems(state.usageItems);
+  state.usagePage = clampUsagePage(state.usagePage, visible.length);
+
+  if (!visible.length) {
+    usageBody.innerHTML = `<tr><td colspan="7" class="muted">${rows.length ? '当前模型暂无调用数据。' : '暂无调用数据。'}</td></tr>`;
+    renderUsagePagination(0);
+    return;
+  }
+
+  const start = (state.usagePage - 1) * state.usagePageSize;
+  const pageItems = visible.slice(start, start + state.usagePageSize);
+
+  usageBody.innerHTML = pageItems.map(item => {
+    const hasCacheRead = isFiniteNumber(item.cache_read_tokens);
+    const hasCacheCreation = isFiniteNumber(item.cache_creation_tokens);
+    const cache = hasCacheRead || hasCacheCreation
+      ? Number(item.cache_read_tokens || 0) + Number(item.cache_creation_tokens || 0)
+      : null;
+    const cost = fmtCurrency(item.actual_cost, item.currency_label, 5);
+
+    return `<tr>
+      <td>
+        <div class="usage-site">${esc(item.provider_name)}</div>
+        <span class="usage-group">${esc(item.cost_group)}</span>
+      </td>
+      <td class="model" title="${esc(item.model)}">${esc(item.model)}</td>
+      <td>${fmtReasoning(item.reasoning_effort)}</td>
+      <td>
+        <div class="usage-tokens">
+          <div class="usage-token-line">
+            <span class="usage-token-item" title="输入 Token">${tokenIcon('input')}<span class="tabular-nums">${fmtNum(item.input_tokens)}</span></span>
+            <span class="usage-token-item" title="输出 Token">${tokenIcon('output')}<span class="tabular-nums">${fmtNum(item.output_tokens)}</span></span>
+          </div>
+          <div class="usage-token-line">
+            <span class="usage-token-item" title="缓存 Token">${tokenIcon('cache')}<span class="tabular-nums">${fmtNum(cache)}</span></span>
+            <span class="usage-info" tabindex="0" aria-label="缓存 Token 明细">
+              <svg aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+              <span class="usage-tooltip" role="tooltip">
+                <strong>缓存 Token 明细</strong>
+                <span><span>缓存创建</span><span class="tabular-nums">${fmtNum(item.cache_creation_tokens)}</span></span>
+                <span><span>缓存读取</span><span class="tabular-nums">${fmtNum(item.cache_read_tokens)}</span></span>
+              </span>
+            </span>
+          </div>
+        </div>
+      </td>
+      <td class="usage-cost">${esc(cost)}</td>
+      <td>
+        <div class="usage-latency">
+          <div><span class="usage-latency-label">首字</span><span class="usage-latency-value usage-latency-first">${esc(fmtLatency(item.first_token_ms))}</span></div>
+          <div><span class="usage-latency-label">总耗时</span><span class="usage-latency-value usage-latency-total">${esc(fmtLatency(item.duration_ms))}</span></div>
+        </div>
+      </td>
+      <td class="usage-time">${esc(fmtTime(item.created_at))}</td>
+    </tr>`;
+  }).join('');
+
+  renderUsagePagination(visible.length);
+}
+
+async function loadRecentUsage({ resetPage = false } = {}) {
+  const sequence = ++state.usageSequence;
+  try {
+    const items = await getJSON('/api/usage?limit=50');
+    if (sequence !== state.usageSequence) return;
+    if (resetPage) state.usagePage = 1;
+    renderUsage(items);
+    setModuleMessage(usageError);
+    updatedAt.textContent = `更新：${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
+  } catch (error) {
+    if (sequence !== state.usageSequence) return;
+    setModuleMessage(usageError, `最近调用加载失败：${error.message}`);
+  }
+}
+
+usagePagination.addEventListener('click', event => {
+  const button = event.target.closest('[data-usage-page]');
+  if (!button || button.disabled) return;
+  const page = Number(button.dataset.usagePage);
+  if (!Number.isInteger(page) || page === state.usagePage) return;
+  state.usagePage = clampUsagePage(page, filteredUsageItems().length);
+  renderUsage(state.usageItems);
+});
+
+usageModelFilter.addEventListener('change', () => {
+  state.usageModelFilter = usageModelFilter.value;
+  state.usagePage = 1;
+  renderUsage(state.usageItems);
+});
+
+// Analytics: Model Distribution & Breakdown
+function formatCostGroups(costs, key) {
+  if (!Array.isArray(costs) || !costs.length) return '—';
+  return costs.map(cost => {
+    const value = cost?.[key];
+    const labels = Array.isArray(cost.labels) ? cost.labels : [];
+    const label = labels[0] || (String(cost.group || '').toUpperCase() === 'CNY' ? '￥' : '');
+    const text = fmtCurrency(value, label, 5);
+    const showGroup = String(cost.group || '').toUpperCase() !== 'CNY';
+    return `<span class="cost-line">${showGroup ? `<small>${esc(cost.group)}</small>` : ''}${esc(text)}</span>`;
+  }).join('');
+}
+
+function modelActualCost(item) {
+  if (!Array.isArray(item.costs)) return null;
+  const actuals = item.costs.map(cost => cost?.actual).filter(isFiniteNumber).map(Number);
+  return actuals.length ? actuals.reduce((sum, value) => sum + value, 0) : null;
+}
+
+function sortModelItems(items) {
+  return items.map((item, index) => {
+    const value = state.modelMode === 'cost' ? modelActualCost(item) : Number(item.total_tokens);
+    return { item, index, value: Number.isFinite(value) ? value : state.modelMode === 'cost' ? null : 0 };
+  }).sort((left, right) => {
+    if (left.value === null && right.value !== null) return 1;
+    if (left.value !== null && right.value === null) return -1;
+    if (left.value !== null && right.value !== null && left.value !== right.value) return right.value - left.value;
+    const leftName = String(left.item.model ?? '');
+    const rightName = String(right.item.model ?? '');
+    return leftName.toLowerCase().localeCompare(rightName.toLowerCase()) || leftName.localeCompare(rightName) || left.index - right.index;
+  }).map(entry => entry.item);
+}
+
+function animateModelTable() {
+  clearTimeout(state.modelTableAnimationTimer);
+  modelBody.classList.remove('model-sort-transition');
+  void modelBody.offsetWidth;
+  modelBody.classList.add('model-sort-transition');
+  state.modelTableAnimationTimer = setTimeout(() => {
+    modelBody.classList.remove('model-sort-transition');
+    state.modelTableAnimationTimer = null;
+  }, 420);
+}
+
+function renderModelTable(items, { animate = false } = {}) {
+  const sortedItems = sortModelItems(items);
+  if (!sortedItems.length) {
+    modelBody.innerHTML = '<tr><td colspan="4" class="muted">暂无模型用量数据。</td></tr>';
+  } else {
+    modelBody.innerHTML = sortedItems.map(item => `<tr>
+      <td class="model">${esc(item.model)}</td>
+      <td>${fmtNum(item.requests)}</td>
+      <td>${fmtCompact(item.total_tokens)}</td>
+      <td>${formatCostGroups(item.costs, 'actual')}</td>
+    </tr>`).join('');
+  }
+  if (animate) animateModelTable();
+}
+
+function renderModelChart() {
+  const response = state.modelResponse;
+  if (!response) return;
+  const rendered = window.DashboardCharts.renderModelDistribution(modelCanvas, sortModelItems(response.items || []), state.modelMode);
+  modelEmpty.classList.toggle('hidden', rendered);
+}
+
+function renderModelViews({ animate = false } = {}) {
+  const items = state.modelResponse?.items || [];
+  renderModelTable(items, { animate });
+  renderModelChart();
+}
+
+function updateModelModeControls() {
+  const comparable = Boolean(state.modelResponse?.cost_capability?.comparable);
+  modeCostBtn.disabled = !comparable;
+  modeCostBtn.title = comparable ? '' : '多个站点的成本单位尚未确认可直接比较';
+  if (!comparable && state.modelMode === 'cost') state.modelMode = 'token';
+  modeTokenBtn.classList.toggle('active', state.modelMode === 'token');
+  modeCostBtn.classList.toggle('active', state.modelMode === 'cost');
+}
+
+function chooseModel(response) {
+  const available = new Set((response.items || []).map(item => item.model));
+  const stored = localStorage.getItem(STORAGE_MODEL_KEY);
+  if (stored && available.has(stored)) return stored;
+  if (stored) localStorage.removeItem(STORAGE_MODEL_KEY);
+  if (response.recommended_model && available.has(response.recommended_model)) return response.recommended_model;
+  return response.items?.[0]?.model || null;
+}
+
+function renderModelSelect(items, selected) {
+  modelSelect.innerHTML = items.map(item => `<option value="${esc(item.model)}">${esc(item.model)}</option>`).join('');
+  modelSelect.disabled = !items.length;
+  if (selected) modelSelect.value = selected;
+}
+
+async function loadModels({ loadTrendAfter = true } = {}) {
+  try {
+    const response = await getJSON('/api/analytics/models');
+    state.modelResponse = response;
+    modelRange.textContent = fmtRange(response.range);
+    updateModelModeControls();
+    renderModelViews();
+    const warning = response.partial ? providerWarning(response) : '';
+    setModuleMessage(modelError, warning, warning ? 'warning' : 'error');
+    const selected = chooseModel(response);
+    state.selectedModel = selected;
+    renderModelSelect(response.items || [], selected);
+    if (selected) localStorage.setItem(STORAGE_MODEL_KEY, selected);
+    if (loadTrendAfter && selected) await loadTrend(selected);
+    if (!selected) {
+      window.DashboardCharts.destroyTrend();
+      trendEmpty.classList.remove('hidden');
+      trendRange.textContent = '';
+    }
+  } catch (error) {
+    setModuleMessage(modelError, `模型分布加载失败：${error.message}`);
+  }
+}
+
+async function loadTrend(model) {
+  if (!model) return;
+  if (state.trendController) state.trendController.abort();
+  const controller = new AbortController();
+  state.trendController = controller;
+  const sequence = ++state.trendSequence;
+  let updated = false;
+  beginTrendSwitch(sequence);
+  try {
+    const response = await getJSON(`/api/analytics/token-trend?model=${encodeURIComponent(model)}`, { signal: controller.signal });
+    if (sequence !== state.trendSequence) return;
+    trendRange.textContent = fmtRange(response.range);
+    const warning = response.partial ? providerWarning(response) : '';
+    setModuleMessage(trendError, warning, warning ? 'warning' : 'error');
+    const rendered = window.DashboardCharts.renderTokenTrend(trendCanvas, response.items || []);
+    trendEmpty.classList.toggle('hidden', rendered);
+    updated = true;
+  } catch (error) {
+    if (error.name === 'AbortError' || sequence !== state.trendSequence) return;
+    setModuleMessage(trendError, `Token 趋势加载失败：${error.message}`);
+  } finally {
+    endTrendSwitch(sequence, updated);
+  }
+}
+
+modeTokenBtn.addEventListener('click', () => {
+  if (state.modelMode === 'token') return;
+  state.modelMode = 'token';
+  updateModelModeControls();
+  renderModelViews({ animate: true });
+});
+
+modeCostBtn.addEventListener('click', () => {
+  if (modeCostBtn.disabled || state.modelMode === 'cost') return;
+  state.modelMode = 'cost';
+  updateModelModeControls();
+  renderModelViews({ animate: true });
+});
+
+modelSelect.addEventListener('change', () => {
+  const model = modelSelect.value;
+  state.selectedModel = model;
+  if (model) localStorage.setItem(STORAGE_MODEL_KEY, model);
+  loadTrend(model);
+});
+
+// Refresh button state helper
+function setRefreshButtonLoading(loading) {
+  refreshBtn.disabled = loading;
+  if (loading) {
+    refreshBtn.innerHTML = '<span class="spinner" aria-hidden="true"></span><span>刷新中…</span>';
+  } else {
+    refreshBtn.innerHTML = '<svg class="btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M21 21v-5h-5"></path></svg><span>刷新数据</span>';
+  }
+}
+
+// Initial Load & Polling (preserving independent promises per AGENTS.md)
+async function initialLoad() {
+  await Promise.allSettled([
+    loadProviderStatus(),
+    loadAccountCards(),
+    loadRecentUsage({ resetPage: true }),
+    loadModels()
+  ]);
+}
+
+refreshBtn.addEventListener('click', async () => {
+  setRefreshButtonLoading(true);
+  try {
+    try {
+      await getJSON('/api/refresh', { method: 'POST' });
+    } catch (error) {
+      notice.textContent = `账户快照刷新失败：${error.message}`;
+      notice.classList.remove('hidden');
+    }
+    await Promise.allSettled([
+      loadProviderStatus(),
+      loadAccountCards(),
+      loadRecentUsage({ resetPage: true }),
+      loadModels()
+    ]);
+  } finally {
+    setRefreshButtonLoading(false);
+  }
+});
+
+initialLoad();
+
+// 60-second lightweight poll (does not poll models/trend as required by AGENTS.md)
+setInterval(() => {
+  Promise.allSettled([
+    loadProviderStatus(),
+    loadAccountCards(),
+    loadRecentUsage()
+  ]);
+}, 60_000);

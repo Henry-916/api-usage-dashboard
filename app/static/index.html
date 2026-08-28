@@ -15,26 +15,39 @@
         <h1>API Usage Dashboard</h1>
         <p class="muted">UU API · 云渡 · MyTokk</p>
       </div>
-      <button id="refreshBtn" class="primary">刷新数据</button>
+      <div class="topbar-actions">
+        <span class="live-badge" title="数据自动同步"><span class="live-dot"></span>实时同步</span>
+        <button id="refreshBtn" class="primary" type="button">
+          <svg class="btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M21 21v-5h-5"></path></svg>
+          <span>刷新数据</span>
+        </button>
+      </div>
     </header>
+
     <section id="notice" class="notice hidden"></section>
+
     <section id="summaryCard" class="summary-card" aria-label="总计">
       <div class="summary-heading">
         <p class="eyebrow">TOTALS</p>
-        <h2>汇总</h2>
+        <h2>今日汇总</h2>
       </div>
       <div class="summary-metrics">
-        <div class="summary-metric"><span>总消费</span><strong id="summaryCost">—</strong></div>
+        <div class="summary-metric"><span>今日总消费</span><strong id="summaryCost">—</strong></div>
         <div class="summary-metric"><span>今日总请求</span><strong id="summaryRequests">—</strong></div>
-        <div class="summary-metric"><span>今日总Token</span><strong id="summaryTokens">—</strong></div>
+        <div class="summary-metric"><span>今日总 Token</span><strong id="summaryTokens">—</strong></div>
       </div>
     </section>
+
     <section id="authPanel" class="auth-panel"></section>
     <section id="cards" class="cards"></section>
 
     <section class="panel analytics-panel">
       <div class="section-head analytics-head">
-        <div><p class="eyebrow">MODEL MIX</p><h2>模型分布</h2><span id="modelRange" class="muted small"></span></div>
+        <div>
+          <p class="eyebrow">MODEL MIX</p>
+          <h2>模型分布</h2>
+          <span id="modelRange" class="muted small"></span>
+        </div>
         <div class="segmented" aria-label="模型分布指标">
           <button id="modeTokenBtn" class="segment active" type="button">按 Token</button>
           <button id="modeCostBtn" class="segment" type="button">按实际消费</button>
@@ -42,24 +55,61 @@
       </div>
       <div id="modelError" class="module-message hidden"></div>
       <div class="model-distribution-grid">
-        <div class="chart-box doughnut-box"><canvas id="modelChart" aria-label="模型分布图"></canvas><div id="modelEmpty" class="chart-empty hidden">暂无模型用量数据</div></div>
+        <div class="chart-box doughnut-box">
+          <canvas id="modelChart" aria-label="模型分布图"></canvas>
+          <div id="modelEmpty" class="chart-empty hidden">暂无模型用量数据</div>
+        </div>
         <div class="table-wrap compact-table-wrap">
-          <table class="compact-table"><thead><tr><th>模型</th><th>请求数</th><th>Token</th><th>实际消费</th></tr></thead><tbody id="modelBody"></tbody></table>
+          <table class="compact-table">
+            <thead>
+              <tr>
+                <th>模型</th>
+                <th>请求数</th>
+                <th>Token</th>
+                <th>实际消费</th>
+              </tr>
+            </thead>
+            <tbody id="modelBody"></tbody>
+          </table>
         </div>
       </div>
     </section>
 
     <section class="panel analytics-panel">
       <div class="section-head analytics-head trend-head">
-        <div><p class="eyebrow">TOKEN TREND</p><h2>Token 使用趋势</h2><span id="trendRange" class="muted small"></span></div>
-        <label class="model-picker"><span>模型</span><select id="modelSelect" aria-label="选择趋势模型"></select></label>
+        <div>
+          <p class="eyebrow">TOKEN TREND</p>
+          <h2>Token 使用趋势</h2>
+          <span id="trendRange" class="muted small"></span>
+        </div>
+        <label class="model-picker">
+          <span>模型</span>
+          <select id="modelSelect" aria-label="选择趋势模型"></select>
+        </label>
       </div>
       <div id="trendError" class="module-message hidden"></div>
-      <div class="chart-box trend-box"><canvas id="trendChart" aria-label="Token 使用趋势图"></canvas><div id="trendEmpty" class="chart-empty hidden">暂无该模型的趋势数据</div></div>
+      <div class="chart-box trend-box">
+        <canvas id="trendChart" aria-label="Token 使用趋势图"></canvas>
+        <div id="trendEmpty" class="chart-empty hidden">暂无该模型的趋势数据</div>
+      </div>
     </section>
 
     <section class="usage-section" aria-labelledby="recentUsageHeading">
-      <div class="usage-head"><div><p class="eyebrow">RECENT</p><h2 id="recentUsageHeading">最近调用</h2></div><div class="usage-head-actions"><label class="usage-model-filter"><span>模型</span><select id="usageModelFilter" aria-label="按模型筛选最近调用"><option value="">全部模型</option></select></label><span id="updatedAt" class="muted" aria-live="polite"></span></div></div>
+      <div class="usage-head">
+        <div>
+          <p class="eyebrow">RECENT</p>
+          <h2 id="recentUsageHeading">最近调用</h2>
+        </div>
+        <div class="usage-head-actions">
+          <label class="usage-model-filter">
+            <span>模型</span>
+            <select id="usageModelFilter" aria-label="按模型筛选最近调用">
+              <option value="">全部模型</option>
+            </select>
+          </label>
+          <span id="updatedAt" class="muted" aria-live="polite"></span>
+        </div>
+      </div>
       <div id="usageError" class="module-message hidden"></div>
       <div class="usage-table-stage">
         <table class="usage-table">
@@ -72,7 +122,17 @@
             <col class="usage-col-latency">
             <col class="usage-col-time">
           </colgroup>
-          <thead><tr><th scope="col">站点-分组</th><th scope="col">模型</th><th scope="col">推理强度</th><th scope="col">Token</th><th scope="col">费用</th><th scope="col">延迟</th><th scope="col">时间</th></tr></thead>
+          <thead>
+            <tr>
+              <th scope="col">站点-分组</th>
+              <th scope="col">模型</th>
+              <th scope="col">推理强度</th>
+              <th scope="col">Token</th>
+              <th scope="col">费用</th>
+              <th scope="col">延迟</th>
+              <th scope="col">时间</th>
+            </tr>
+          </thead>
           <tbody id="usageBody"></tbody>
         </table>
         <nav class="usage-pagination" id="usagePagination" aria-label="最近调用分页">

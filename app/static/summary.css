@@ -1,1 +1,115 @@
-.summary-card{display:grid;grid-template-columns:minmax(130px,.7fr) minmax(0,2.3fr);align-items:center;gap:24px;padding:18px 20px;margin-top:18px;border:1px solid var(--border);background:color-mix(in srgb,var(--panel) 94%,transparent);border-radius:16px;box-shadow:0 18px 50px rgba(0,0,0,.22)}.summary-heading h2{margin:4px 0 0}.summary-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.summary-metric{min-width:0;padding:12px 14px;border:1px solid #202a38;border-radius:12px;background:var(--panel-2)}.summary-metric span{display:block;margin-bottom:7px;color:var(--muted);font-size:12px}.summary-metric strong{display:block;overflow:hidden;font-size:24px;font-variant-numeric:tabular-nums;text-overflow:ellipsis;white-space:nowrap}@media(max-width:860px){.summary-card{grid-template-columns:1fr;gap:14px}}@media(max-width:620px){.summary-card{padding:14px}.summary-metrics{grid-template-columns:1fr}.summary-metric strong{font-size:22px}}
+/* ==========================================================================
+   Summary Hero Card - Linear / Apple Frosted Style
+   ========================================================================== */
+
+.summary-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(140px, 0.65fr) minmax(0, 2.35fr);
+  align-items: center;
+  gap: 24px;
+  padding: 22px 24px;
+  margin-top: 20px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--panel-card);
+  backdrop-filter: blur(var(--blur));
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.summary-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(99, 102, 241, 0.4), rgba(56, 189, 248, 0.4), transparent);
+}
+
+.summary-card:hover {
+  border-color: var(--border-accent);
+  box-shadow: var(--shadow-card-hover);
+}
+
+.summary-heading h2 {
+  margin: 6px 0 0;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.summary-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.summary-metric {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.025);
+  transition: all 0.2s ease;
+}
+
+.summary-metric:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.1);
+  transform: translateY(-1px);
+}
+
+.summary-metric span {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.summary-metric strong {
+  display: block;
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#summaryCost {
+  color: var(--good-light);
+}
+
+#summaryRequests {
+  color: #ffffff;
+}
+
+#summaryTokens {
+  color: var(--accent-light);
+}
+
+@media (max-width: 860px) {
+  .summary-card {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+}
+
+@media (max-width: 620px) {
+  .summary-card {
+    padding: 16px;
+  }
+  .summary-metrics {
+    grid-template-columns: 1fr;
+  }
+  .summary-metric strong {
+    font-size: 22px;
+  }
+}
