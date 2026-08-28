@@ -129,6 +129,42 @@ function fmtLatency(value) {
   return milliseconds >= 1000 ? `${(milliseconds / 1000).toFixed(2)}s` : `${Math.round(milliseconds)}ms`;
 }
 
+function renderLatencyCell(firstTokenMs, durationMs) {
+  const firstStr = fmtLatency(firstTokenMs);
+  const totalStr = fmtLatency(durationMs);
+  const first = Number(firstTokenMs);
+  const total = Number(durationMs);
+  const ratio = Number.isFinite(first) && Number.isFinite(total) && total > 0
+    ? Math.min(95, Math.max(8, Math.round((first / total) * 100)))
+    : 45;
+  return `<div class="usage-latency">
+    <div class="latency-metrics">
+      <span class="usage-latency-first" title="首字耗时 (TTFT)">${esc(firstStr)}</span>
+      <span class="latency-slash">/</span>
+      <span class="usage-latency-total" title="总耗时">${esc(totalStr)}</span>
+    </div>
+    <div class="latency-bar" title="首字比例: ${ratio}%"><div class="latency-fill-first" style="width: ${ratio}%"></div></div>
+  </div>`;
+}
+
+function modelFamilyClass(model) {
+  const m = String(model || '').toLowerCase();
+  if (m.includes('claude')) return 'model-badge model-claude';
+  if (m.includes('gpt') || m.includes('o1') || m.includes('o3') || m.includes('o4') || m.includes('chatgpt')) return 'model-badge model-gpt';
+  if (m.includes('deepseek')) return 'model-badge model-deepseek';
+  if (m.includes('gemini')) return 'model-badge model-gemini';
+  if (m.includes('qwen')) return 'model-badge model-qwen';
+  return 'model-badge model-default';
+}
+
+function providerIcon(slug, name) {
+  const key = `${String(slug || '')} ${String(name || '')}`.toLowerCase();
+  if (key.includes('uu')) return '<span class="provider-icon provider-icon-uu" aria-hidden="true">⚡</span>';
+  if (key.includes('yundu') || key.includes('云渡')) return '<span class="provider-icon provider-icon-yundu" aria-hidden="true">☁️</span>';
+  if (key.includes('mytokk') || key.includes('tokk')) return '<span class="provider-icon provider-icon-mytokk" aria-hidden="true">🤖</span>';
+  return '<span class="provider-icon provider-icon-default" aria-hidden="true">❖</span>';
+}
+
 const tokenIcon = kind => ({
   input: '<svg class="usage-token-icon usage-token-icon-input" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3"></path></svg>',
   output: '<svg class="usage-token-icon usage-token-icon-output" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10l7-7m0 0l7 7m-7-7v18"></path></svg>',
@@ -186,8 +222,11 @@ function renderAuth(items) {
     return `<article class="auth-row">
       <div class="auth-copy">
         <span class="status ${ready ? '' : 'bad'}"></span>
-        <div>
-          <strong>${esc(item.name)}</strong>
+        <div class="auth-text-wrap">
+          <div class="auth-title-line">
+            ${providerIcon(item.slug, item.name)}
+            <strong>${esc(item.name)}</strong>
+          </div>
           <span>${detail}</span>
         </div>
       </div>
@@ -235,14 +274,17 @@ function renderCards(items) {
     const hasError = Boolean(item.error);
     return `<article class="card">
       <div class="card-top">
-        <div>
-          <p class="eyebrow">${esc(item.provider)}</p>
-          <h2>${esc(item.provider_name)}</h2>
+        <div class="provider-header">
+          ${providerIcon(item.provider, item.provider_name)}
+          <div>
+            <p class="eyebrow">${esc(item.provider)}</p>
+            <h2>${esc(item.provider_name)}</h2>
+          </div>
         </div>
         <span class="status ${hasError ? 'bad' : ''}"></span>
       </div>
       <div class="balance">${fmtMoney(item.balance, item.currency_label)}</div>
-      <div class="muted">当前余额</div>
+      <div class="muted card-sublabel">当前账户余额</div>
       <div class="metric-grid">
         <div class="metric"><span>今日消费</span><strong>${fmtMoney(cost, item.currency_label)}</strong></div>
         <div class="metric"><span>今日请求</span><strong>${fmtNum(item.today_requests)}</strong></div>
@@ -360,7 +402,9 @@ function renderUsage(items) {
         <div class="usage-site">${esc(item.provider_name)}</div>
         <span class="usage-group">${esc(item.group)}</span>
       </td>
-      <td class="model" title="${esc(item.model)}">${esc(item.model)}</td>
+      <td class="model" title="${esc(item.model)}">
+        <span class="${modelFamilyClass(item.model)}">${esc(item.model)}</span>
+      </td>
       <td>${fmtReasoning(item.reasoning_effort)}</td>
       <td>
         <div class="usage-tokens">
@@ -382,12 +426,7 @@ function renderUsage(items) {
         </div>
       </td>
       <td class="usage-cost">${esc(cost)}</td>
-      <td>
-        <div class="usage-latency">
-          <div><span class="usage-latency-label">首字</span><span class="usage-latency-value usage-latency-first">${esc(fmtLatency(item.first_token_ms))}</span></div>
-          <div><span class="usage-latency-label">总耗时</span><span class="usage-latency-value usage-latency-total">${esc(fmtLatency(item.duration_ms))}</span></div>
-        </div>
-      </td>
+      <td>${renderLatencyCell(item.first_token_ms, item.duration_ms)}</td>
       <td class="usage-time">${esc(fmtTime(item.created_at))}</td>
     </tr>`;
   }).join('');
@@ -475,9 +514,9 @@ function renderModelTable(items, { animate = false } = {}) {
     modelBody.innerHTML = '<tr><td colspan="4" class="muted">暂无模型用量数据。</td></tr>';
   } else {
     modelBody.innerHTML = sortedItems.map(item => `<tr>
-      <td class="model">${esc(item.model)}</td>
-      <td>${fmtNum(item.requests)}</td>
-      <td>${fmtCompact(item.total_tokens)}</td>
+      <td class="model"><span class="${modelFamilyClass(item.model)}">${esc(item.model)}</span></td>
+      <td class="tabular-nums">${fmtNum(item.requests)}</td>
+      <td class="tabular-nums">${fmtCompact(item.total_tokens)}</td>
       <td>${formatCostGroups(item.costs, 'actual')}</td>
     </tr>`).join('');
   }

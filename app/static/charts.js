@@ -4,7 +4,7 @@
   let trendChart = null;
   let trendItems = [];
 
-  // Modern Dark Tech Palette (Linear / Apple Frosted UI)
+  // Linear Dark Tech Palette (Sophisticated & Crisp)
   const palette = [
     '#6366f1', // Indigo
     '#38bdf8', // Sky / Cyan
@@ -113,19 +113,19 @@
               boxWidth: 7,
               boxHeight: 7,
               padding: 14,
-              font: { size: 11, weight: '500' }
+              font: { family: "'Inter', -apple-system, sans-serif", size: 11, weight: '500' }
             }
           },
           tooltip: {
-            backgroundColor: 'rgba(15, 23, 42, 0.94)',
+            backgroundColor: 'rgba(12, 16, 26, 0.95)',
             borderColor: 'rgba(255, 255, 255, 0.12)',
             borderWidth: 1,
-            padding: 10,
+            padding: 11,
             cornerRadius: 8,
             titleColor: '#ffffff',
-            titleFont: { size: 12, weight: 'bold' },
+            titleFont: { family: "'JetBrains Mono', monospace", size: 12, weight: 'bold' },
             bodyColor: '#cbd5e1',
-            bodyFont: { size: 11 },
+            bodyFont: { family: "'JetBrains Mono', monospace", size: 11 },
             callbacks: {
               label(context) {
                 const value = context.raw;
@@ -255,7 +255,12 @@
         scales: {
           x: {
             type: 'category',
-            ticks: { color: '#8492a6', font: { size: 11 }, maxRotation: 0, autoSkip: true },
+            ticks: {
+              color: '#8492a6',
+              font: { family: "'JetBrains Mono', monospace", size: 11 },
+              maxRotation: 0,
+              autoSkip: true
+            },
             grid: { color: 'rgba(255, 255, 255, 0.04)' }
           },
           y: {
@@ -263,7 +268,7 @@
             position: 'left',
             ticks: {
               color: '#8492a6',
-              font: { size: 11 },
+              font: { family: "'JetBrains Mono', monospace", size: 11 },
               callback: value => compact(value)
             },
             grid: { color: 'rgba(255, 255, 255, 0.05)' }
@@ -274,7 +279,7 @@
             position: 'right',
             ticks: {
               color: '#c084fc',
-              font: { size: 11 },
+              font: { family: "'JetBrains Mono', monospace", size: 11 },
               callback: value => `${value}%`
             },
             grid: { drawOnChartArea: false }
@@ -290,19 +295,19 @@
               boxWidth: 7,
               boxHeight: 7,
               padding: 16,
-              font: { size: 11, weight: '500' }
+              font: { family: "'Inter', -apple-system, sans-serif", size: 11, weight: '500' }
             }
           },
           tooltip: {
-            backgroundColor: 'rgba(15, 23, 42, 0.94)',
+            backgroundColor: 'rgba(12, 16, 26, 0.95)',
             borderColor: 'rgba(255, 255, 255, 0.12)',
             borderWidth: 1,
             padding: 12,
             cornerRadius: 10,
             titleColor: '#ffffff',
-            titleFont: { size: 13, weight: 'bold' },
+            titleFont: { family: "'JetBrains Mono', monospace", size: 12, weight: 'bold' },
             bodyColor: '#cbd5e1',
-            bodyFont: { size: 12 },
+            bodyFont: { family: "'JetBrains Mono', monospace", size: 11 },
             boxPadding: 4,
             usePointStyle: true,
             callbacks: {
