@@ -94,22 +94,3 @@
 #summaryTokens {
   color: var(--accent-light);
 }
-
-@media (max-width: 860px) {
-  .summary-card {
-    grid-template-columns: 1fr;
-    gap: 16px;
-  }
-}
-
-@media (max-width: 620px) {
-  .summary-card {
-    padding: 16px;
-  }
-  .summary-metrics {
-    grid-template-columns: 1fr;
-  }
-  .summary-metric strong {
-    font-size: 22px;
-  }
-}

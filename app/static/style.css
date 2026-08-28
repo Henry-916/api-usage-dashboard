@@ -935,7 +935,11 @@ h2 {
   color: var(--text-secondary);
 }
 
-.usage-reasoning-high, .usage-reasoning-xhigh, .usage-reasoning-max {
+.usage-reasoning-high,
+.usage-reasoning-xhigh,
+.usage-reasoning-x-high,
+.usage-reasoning-max,
+.usage-reasoning-maximum {
   background: rgba(168, 85, 247, 0.12);
   border-color: rgba(168, 85, 247, 0.25);
   color: #c084fc;
@@ -1206,45 +1210,5 @@ h2 {
   }
   .trend-box canvas, .model-picker select, .primary, .card {
     transition: none;
-  }
-}
-
-/* ==========================================================================
-   Responsive Adaptations
-   ========================================================================== */
-
-@media (max-width: 860px) {
-  .cards, .auth-panel {
-    grid-template-columns: 1fr;
-  }
-  .model-distribution-grid {
-    grid-template-columns: 1fr;
-  }
-  .doughnut-box {
-    height: 250px;
-  }
-}
-
-@media (max-width: 620px) {
-  .shell {
-    width: min(100% - 24px, 1200px);
-    padding-top: 24px;
-  }
-  .topbar, .section-head, .analytics-head {
-    align-items: stretch;
-    flex-direction: column;
-  }
-  .primary {
-    width: 100%;
-  }
-  .segmented {
-    align-self: flex-start;
-  }
-  .model-picker {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .model-picker select {
-    width: 100%;
   }
 }

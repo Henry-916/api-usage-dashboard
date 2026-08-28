@@ -119,7 +119,8 @@ function fmtReasoning(value) {
     none: 'None'
   };
   const label = map[key] || raw;
-  return `<span class="usage-reasoning usage-reasoning-${esc(key)}">${esc(label)}</span>`;
+  const classKey = ({ 'x-high': 'xhigh', maximum: 'max' })[key] || key;
+  return `<span class="usage-reasoning usage-reasoning-${esc(classKey)}">${esc(label)}</span>`;
 }
 
 function fmtLatency(value) {
@@ -332,7 +333,7 @@ function renderUsagePagination(total) {
 
 function renderUsage(items) {
   const rows = Array.isArray(items) ? items : [];
-  state.usageItems = rows.map(item => ({ ...item, cost_group: item.cost_group ?? item.group }));
+  state.usageItems = rows;
   syncUsageModelFilter(state.usageItems);
   const visible = filteredUsageItems(state.usageItems);
   state.usagePage = clampUsagePage(state.usagePage, visible.length);
@@ -357,7 +358,7 @@ function renderUsage(items) {
     return `<tr>
       <td>
         <div class="usage-site">${esc(item.provider_name)}</div>
-        <span class="usage-group">${esc(item.cost_group)}</span>
+        <span class="usage-group">${esc(item.group)}</span>
       </td>
       <td class="model" title="${esc(item.model)}">${esc(item.model)}</td>
       <td>${fmtReasoning(item.reasoning_effort)}</td>
