@@ -54,12 +54,10 @@ const STORAGE_MODEL_KEY = 'api-usage-dashboard.selected-trend-model';
 const isFiniteNumber = value => value !== null && value !== '' && Number.isFinite(Number(value));
 const isYuanLabel = label => ['credits', '¥', '￥', 'cny'].includes(String(label ?? '').trim().toLowerCase());
 
-// Formats amounts cleanly without currency symbol "￥"
 const fmtCurrency = (value, label, digits = 4) => {
   if (!isFiniteNumber(value)) return '—';
   const amount = Number(value).toFixed(digits);
-  if (!label || isYuanLabel(label)) return amount;
-  return `${amount} ${label}`.trim();
+  return isYuanLabel(label) ? `${amount}` : `${amount} ${label || ''}`.trim();
 };
 
 const fmtNum = value => isFiniteNumber(value) ? new Intl.NumberFormat('zh-CN').format(Number(value)) : '—';
@@ -159,22 +157,6 @@ function modelFamilyClass(model) {
   return 'model-badge model-default';
 }
 
-function providerMonogram(slug, name) {
-  const key = `${String(slug || '')} ${String(name || '')}`.toLowerCase();
-  if (key.includes('uu')) return '<span class="provider-monogram monogram-uu">UU</span>';
-  if (key.includes('yundu') || key.includes('云渡')) return '<span class="provider-monogram monogram-yundu">YD</span>';
-  if (key.includes('mytokk') || key.includes('tokk')) return '<span class="provider-monogram monogram-mytokk">TK</span>';
-  return '<span class="provider-monogram monogram-default">API</span>';
-}
-
-function providerThemeClass(slug, name) {
-  const key = `${String(slug || '')} ${String(name || '')}`.toLowerCase();
-  if (key.includes('uu')) return 'card-theme-uu';
-  if (key.includes('yundu') || key.includes('云渡')) return 'card-theme-yundu';
-  if (key.includes('mytokk') || key.includes('tokk')) return 'card-theme-mytokk';
-  return 'card-theme-default';
-}
-
 const tokenIcon = kind => ({
   input: '<svg class="usage-token-icon usage-token-icon-input" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3"></path></svg>',
   output: '<svg class="usage-token-icon usage-token-icon-output" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 10l7-7m0 0l7 7m-7-7v18"></path></svg>',
@@ -229,14 +211,11 @@ function renderAuth(items) {
     const detail = ready
       ? `已就绪${item.captured_at ? ` · ${esc(fmtTime(item.captured_at))}` : ''}`
       : item.authenticated ? '已捕获 Bearer，但缺少设备标识' : '需在本地浏览器登录';
-    return `<article class="auth-row ${providerThemeClass(item.slug, item.name)}">
+    return `<article class="auth-row">
       <div class="auth-copy">
         <span class="status ${ready ? '' : 'bad'}"></span>
-        <div class="auth-text-wrap">
-          <div class="auth-title-line">
-            ${providerMonogram(item.slug, item.name)}
-            <strong>${esc(item.name)}</strong>
-          </div>
+        <div>
+          <strong>${esc(item.name)}</strong>
           <span>${detail}</span>
         </div>
       </div>
@@ -282,15 +261,11 @@ function renderCards(items) {
   cards.innerHTML = items.map(item => {
     const cost = item.today_actual_cost ?? item.today_cost;
     const hasError = Boolean(item.error);
-    const themeClass = providerThemeClass(item.provider, item.provider_name);
-    return `<article class="card ${themeClass}">
+    return `<article class="card">
       <div class="card-top">
-        <div class="provider-header">
-          ${providerMonogram(item.provider, item.provider_name)}
-          <div>
-            <p class="eyebrow">${esc(item.provider)}</p>
-            <h2>${esc(item.provider_name)}</h2>
-          </div>
+        <div>
+          <p class="eyebrow">${esc(item.provider)}</p>
+          <h2>${esc(item.provider_name)}</h2>
         </div>
         <span class="status ${hasError ? 'bad' : ''}"></span>
       </div>
@@ -481,9 +456,9 @@ function formatCostGroups(costs, key) {
   return costs.map(cost => {
     const value = cost?.[key];
     const labels = Array.isArray(cost.labels) ? cost.labels : [];
-    const label = labels[0] || (String(cost.group || '').toUpperCase() === 'CNY' ? '' : cost.group || '');
+    const label = labels[0] || (String(cost.group || '').toUpperCase() === 'CNY' ? '' : '');
     const text = fmtCurrency(value, label, 5);
-    const showGroup = Boolean(cost.group && String(cost.group).toUpperCase() !== 'CNY');
+    const showGroup = String(cost.group || '').toUpperCase() !== 'CNY' && Boolean(cost.group);
     return `<span class="cost-line">${showGroup ? `<small>${esc(cost.group)}</small>` : ''}${esc(text)}</span>`;
   }).join('');
 }
