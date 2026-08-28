@@ -76,6 +76,16 @@ async def test_dashboard_orders_existing_snapshots_by_configured_provider_order(
 
 
 @pytest.mark.asyncio
+async def test_dashboard_injects_cost_group_for_cached_snapshots(tmp_path):
+    providers=(cfg("uuapi"),cfg("yundu")); store=SnapshotStore(tmp_path/"usage.db"); await store.init(); await store.save_many([make_snapshot("uuapi"),make_snapshot("yundu")])
+    service=DashboardService(store,FakeAuthManager(),clients={item.slug:FakeClient() for item in providers},providers=providers)
+    rows=await service.dashboard(); await service.close()
+    groups={row["provider"]:row["cost_group"] for row in rows}
+    assert groups=={"uuapi":"uuapi","yundu":"yundu"}
+    assert all("cost_group" in row for row in rows)
+
+
+@pytest.mark.asyncio
 async def test_models_partial_result_preserves_provider_errors_and_uses_latest_model(tmp_path,monkeypatch):
     monkeypatch.setattr(service_module,"DEFAULT_TREND_MODEL",None); providers=(cfg("uuapi"),cfg("yundu"),cfg("mytokk")); clients={"uuapi":FakeClient(models=[model("uuapi","alpha",100)],latest=latest("uuapi","alpha","2026-08-27T08:00:00+08:00")),"yundu":FakeClient(error="login required"),"mytokk":FakeClient(models=[model("mytokk","beta",500)],latest=latest("mytokk","beta","2026-08-27T09:00:00+08:00"))}; service=DashboardService(SnapshotStore(tmp_path/"usage.db"),FakeAuthManager(),clients=clients,providers=providers); response=await service.analytics_models(); await service.close(); assert response["partial"] is True; assert response["recommended_model"]=="beta"; assert {item["model"] for item in response["items"]}=={"alpha","beta"}; status={item["slug"]:item for item in response["providers"]}; assert status["yundu"]=={"slug":"yundu","ok":False,"error":"login required"}
 

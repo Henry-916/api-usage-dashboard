@@ -290,28 +290,37 @@ function renderSummaryCard(items) {
     return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
   };
 
-  // Group by cost_group; only sum actual costs within the same group.
+  // Group by explicit cost_group only. Missing actual costs keep the group unknown.
   // Standard costs are never mixed in as a fallback for actual costs.
   const costGroups = new Map();
+  let hasUngroupedCost = false;
   for (const item of validItems) {
-    if (!isFiniteNumber(item.today_actual_cost)) continue;
-    const group = item.cost_group || '';
-    if (!costGroups.has(group)) costGroups.set(group, { sum: 0, label: item.currency_label || '' });
+    const group = String(item.cost_group || '').trim();
+    if (!group) {
+      if (isFiniteNumber(item.today_actual_cost)) hasUngroupedCost = true;
+      continue;
+    }
+    if (!costGroups.has(group)) costGroups.set(group, { sum: 0, complete: true, label: item.currency_label || '' });
     const entry = costGroups.get(group);
-    entry.sum += Number(item.today_actual_cost);
+    if (isFiniteNumber(item.today_actual_cost)) {
+      entry.sum += Number(item.today_actual_cost);
+    } else {
+      entry.complete = false;
+    }
   }
 
   let costText;
-  if (costGroups.size === 0) {
+  if (hasUngroupedCost) {
+    costText = fmtMoney(null, '');
+  } else if (costGroups.size === 0) {
     costText = fmtMoney(null, '');
   } else if (costGroups.size === 1) {
-    const { sum, label } = [...costGroups.values()][0];
-    costText = fmtMoney(sum, label);
+    const { sum, complete, label } = [...costGroups.values()][0];
+    costText = complete ? fmtMoney(sum, label) : fmtMoney(null, label);
   } else {
-    // Multiple incomparable cost groups: show per-group breakdown.
-    const parts = [...costGroups.entries()].map(([group, { sum, label }]) => {
-      const prefix = group ? `${esc(group)} ` : '';
-      return `${prefix}${fmtMoney(sum, label)}`;
+    const parts = [...costGroups.entries()].map(([group, { sum, complete, label }]) => {
+      const amount = complete ? fmtMoney(sum, label) : fmtMoney(null, label);
+      return `${group} ${amount}`;
     });
     costText = parts.join(' · ');
   }

@@ -86,32 +86,32 @@ class SnapshotStore:
         return await asyncio.to_thread(self._latest_sync)
 
     @staticmethod
-    def _sort_key(row: dict[str, Any]) -> float:
-        """Return a timestamp suitable for selecting the newest snapshot.
+    def _sort_key(row: dict[str, Any]) -> tuple[int, float, int]:
+        """Newest snapshot: parseable time first, then later id.
 
-        Falls back to -id so rows with unparseable collected_at are ordered
-        newest-first by id, matching the previous behaviour as a safety net.
+        Unparseable collected_at values rank below any valid timestamp and
+        are distinguished by id so the latest insert still wins.
         """
         raw = row.get("collected_at") or ""
+        row_id = int(row.get("id") or 0)
         try:
-            return datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
-        except (TypeError, ValueError):
-            return float("-inf")
+            timestamp = datetime.fromisoformat(raw.replace("Z", "+00:00")).timestamp()
+        except (TypeError, ValueError, OverflowError, OSError):
+            return (0, float("-inf"), row_id)
+        return (1, timestamp, row_id)
 
     def _latest_sync(self) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows: list[dict[str, Any]] = [dict(row) for row in conn.execute(
-                "SELECT * FROM snapshots ORDER BY provider, collected_at DESC, id DESC"
+                "SELECT * FROM snapshots ORDER BY provider, id DESC"
             ).fetchall()]
 
         latest_by_provider: dict[str, dict[str, Any]] = {}
         for row in rows:
             provider = row["provider"]
-            if provider not in latest_by_provider:
+            current = latest_by_provider.get(provider)
+            if current is None or self._sort_key(row) > self._sort_key(current):
                 latest_by_provider[provider] = row
-            else:
-                if self._sort_key(row) > self._sort_key(latest_by_provider[provider]):
-                    latest_by_provider[provider] = row
 
         return list(latest_by_provider.values())
 

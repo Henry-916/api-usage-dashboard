@@ -46,16 +46,28 @@ class DashboardService:
         if closers:
             await asyncio.gather(*closers, return_exceptions=True)
 
+    def _decorate_snapshot(self, row: Mapping[str, Any]) -> dict[str, Any]:
+        item = dict(row)
+        provider = item.get("provider")
+        cfg = self._config_by_slug.get(provider) if isinstance(provider, str) else None
+        if cfg is not None:
+            item["currency_label"] = cfg.currency_label
+            item["cost_group"] = cfg.cost_group
+        else:
+            item.setdefault("cost_group", None)
+        return item
+
     async def refresh(self) -> list[dict]:
         async with self._refresh_lock:
             snapshots = await asyncio.gather(*(client.get_snapshot() for client in self.clients.values()))
             await self.store.save_many(list(snapshots))
-            return [item.to_dict() for item in snapshots]
+            return [self._decorate_snapshot(item.to_dict()) for item in snapshots]
 
     async def dashboard(self) -> list[dict]:
         rows = await self.store.latest()
         if not rows:
             return await self.refresh()
+        rows = [self._decorate_snapshot(row) for row in rows]
         return sorted(rows, key=lambda row: self._provider_order.get(row["provider"], len(self._provider_order)))
 
     async def recent_usage(self, *, limit: int = 40) -> dict:

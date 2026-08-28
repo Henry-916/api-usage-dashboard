@@ -42,6 +42,17 @@ async def test_latest_falls_back_to_id_when_collected_at_unparseable(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_latest_uses_highest_id_when_all_timestamps_are_invalid(tmp_path):
+    store = SnapshotStore(tmp_path / "usage.db")
+    await store.init()
+    await store.save_many([_snapshot("uuapi", "zzzz", balance=1.0)])
+    await store.save_many([_snapshot("uuapi", "aaaa", balance=2.0)])
+    rows = await store.latest()
+    assert len(rows) == 1
+    assert rows[0]["balance"] == 2.0
+
+
+@pytest.mark.asyncio
 async def test_latest_returns_one_row_per_provider(tmp_path):
     store = SnapshotStore(tmp_path / "usage.db")
     await store.init()
