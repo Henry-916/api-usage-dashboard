@@ -66,6 +66,6 @@ Never put Bearer tokens, passwords, cookies, device IDs or browser-session mater
 
 ## Frontend
 
-Analytics modules load independently. Do not restore a single `Promise.all()` that makes one failed module blank the whole page. Model changes request trend only. The 60-second lightweight poll must not poll models/trend. Abort stale trend requests before applying a newer model selection.
+Analytics modules load independently. Do not restore a single `Promise.all()` that makes one failed module blank the whole page. Model changes request trend only. The 60-second lightweight poll must not poll models; it refreshes Token trend for the currently selected model. Abort stale trend requests before applying a newer model selection. Silent trend polls must not interrupt an in-flight user-initiated trend request.
 
 If a newly added frontend control is missing while the source contains it, check the served HTML, script URL, and browser cache before changing data logic; an old cached `app.js` has caused this symptom before.

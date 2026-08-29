@@ -39,6 +39,7 @@ const state = {
   selectedModel: null,
   trendController: null,
   trendSequence: 0,
+  trendInFlight: false,
   trendLoadingTimer: null,
   modelTableAnimationTimer: null,
   usageItems: [],
@@ -604,14 +605,16 @@ async function loadModels({ loadTrendAfter = true } = {}) {
   }
 }
 
-async function loadTrend(model) {
+async function loadTrend(model, { silent = false } = {}) {
   if (!model) return;
+  if (silent && state.trendInFlight) return;
   if (state.trendController) state.trendController.abort();
   const controller = new AbortController();
   state.trendController = controller;
   const sequence = ++state.trendSequence;
+  state.trendInFlight = true;
   let updated = false;
-  beginTrendSwitch(sequence);
+  if (!silent) beginTrendSwitch(sequence);
   try {
     const response = await getJSON(`/api/analytics/token-trend?model=${encodeURIComponent(model)}`, { signal: controller.signal });
     if (sequence !== state.trendSequence) return;
@@ -625,7 +628,8 @@ async function loadTrend(model) {
     if (error.name === 'AbortError' || sequence !== state.trendSequence) return;
     setModuleMessage(trendError, `Token 趋势加载失败：${error.message}`);
   } finally {
-    endTrendSwitch(sequence, updated);
+    if (sequence === state.trendSequence) state.trendInFlight = false;
+    endTrendSwitch(sequence, silent ? false : updated);
   }
 }
 
@@ -692,11 +696,12 @@ refreshBtn.addEventListener('click', async () => {
 
 initialLoad();
 
-// 60-second lightweight poll (does not poll models/trend as required by AGENTS.md)
+// 60-second lightweight poll (does not poll models; refreshes current trend)
 setInterval(() => {
   Promise.allSettled([
     loadProviderStatus(),
     loadAccountCards(),
-    loadRecentUsage()
+    loadRecentUsage(),
+    loadTrend(state.selectedModel, { silent: true })
   ]);
 }, 60_000);
