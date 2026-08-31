@@ -50,6 +50,7 @@ const state = {
 };
 
 const STORAGE_MODEL_KEY = 'api-usage-dashboard.selected-trend-model';
+const ALL_MODELS_VALUE = '__all_models__';
 
 // Formatters
 const isFiniteNumber = value => value !== null && value !== '' && Number.isFinite(Number(value));
@@ -569,6 +570,7 @@ function updateModelModeControls() {
 function chooseModel(response) {
   const available = new Set((response.items || []).map(item => item.model));
   const stored = localStorage.getItem(STORAGE_MODEL_KEY);
+  if (stored === ALL_MODELS_VALUE && available.size) return ALL_MODELS_VALUE;
   if (stored && available.has(stored)) return stored;
   if (stored) localStorage.removeItem(STORAGE_MODEL_KEY);
   if (response.recommended_model && available.has(response.recommended_model)) return response.recommended_model;
@@ -576,7 +578,8 @@ function chooseModel(response) {
 }
 
 function renderModelSelect(items, selected) {
-  modelSelect.innerHTML = items.map(item => `<option value="${esc(item.model)}">${esc(item.model)}</option>`).join('');
+  const options = items.map(item => `<option value="${esc(item.model)}">${esc(item.model)}</option>`).join('');
+  modelSelect.innerHTML = items.length ? `<option value="${ALL_MODELS_VALUE}">全部模型</option>${options}` : '';
   modelSelect.disabled = !items.length;
   if (selected) modelSelect.value = selected;
 }
@@ -605,6 +608,81 @@ async function loadModels({ loadTrendAfter = true } = {}) {
   }
 }
 
+function mergeTrendResponses(responses) {
+  const byDate = new Map();
+  for (const response of responses) {
+    for (const item of response.items || []) {
+      let bucket = byDate.get(item.date);
+      if (!bucket) {
+        bucket = {
+          date: item.date,
+          input_tokens: 0,
+          output_tokens: 0,
+          cache_creation_tokens: 0,
+          cache_read_tokens: 0,
+          costs: new Map()
+        };
+        byDate.set(item.date, bucket);
+      }
+      bucket.input_tokens += Number(item.input_tokens) || 0;
+      bucket.output_tokens += Number(item.output_tokens) || 0;
+      bucket.cache_creation_tokens += Number(item.cache_creation_tokens) || 0;
+      bucket.cache_read_tokens += Number(item.cache_read_tokens) || 0;
+      for (const cost of item.costs || []) {
+        const group = cost.group || '';
+        let total = bucket.costs.get(group);
+        if (!total) {
+          total = { group, labels: new Set(), actual: 0, standard: 0, actualComplete: true, standardComplete: true };
+          bucket.costs.set(group, total);
+        }
+        for (const label of cost.labels || []) total.labels.add(label);
+        if (cost.actual == null) total.actualComplete = false;
+        else total.actual += Number(cost.actual) || 0;
+        if (cost.standard == null) total.standardComplete = false;
+        else total.standard += Number(cost.standard) || 0;
+      }
+    }
+  }
+  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date)).map(bucket => {
+    const denominator = bucket.input_tokens + bucket.cache_read_tokens + bucket.cache_creation_tokens;
+    return {
+      date: bucket.date,
+      input_tokens: bucket.input_tokens,
+      output_tokens: bucket.output_tokens,
+      cache_creation_tokens: bucket.cache_creation_tokens,
+      cache_read_tokens: bucket.cache_read_tokens,
+      cache_hit_rate: denominator > 0 ? bucket.cache_read_tokens / denominator * 100 : 0,
+      costs: [...bucket.costs.values()].map(cost => ({
+        group: cost.group,
+        labels: [...cost.labels].sort(),
+        actual: cost.actualComplete ? cost.actual : null,
+        standard: cost.standardComplete ? cost.standard : null
+      }))
+    };
+  });
+}
+
+async function getTrendResponse(model, signal) {
+  if (model !== ALL_MODELS_VALUE) {
+    return getJSON(`/api/analytics/token-trend?model=${encodeURIComponent(model)}`, { signal });
+  }
+  const models = (state.modelResponse?.items || []).map(item => item.model).filter(Boolean);
+  const results = await Promise.allSettled(models.map(name =>
+    getJSON(`/api/analytics/token-trend?model=${encodeURIComponent(name)}`, { signal })
+  ));
+  const responses = results.filter(result => result.status === 'fulfilled').map(result => result.value);
+  if (!responses.length) {
+    const failure = results.find(result => result.status === 'rejected');
+    throw failure?.reason || new Error('暂无可用模型趋势数据');
+  }
+  return {
+    range: responses[0].range,
+    items: mergeTrendResponses(responses),
+    partial: results.some(result => result.status === 'rejected') || responses.some(response => response.partial),
+    providers: responses.flatMap(response => response.providers || [])
+  };
+}
+
 async function loadTrend(model, { silent = false } = {}) {
   if (!model) return;
   if (silent && state.trendInFlight) return;
@@ -616,10 +694,12 @@ async function loadTrend(model, { silent = false } = {}) {
   let updated = false;
   if (!silent) beginTrendSwitch(sequence);
   try {
-    const response = await getJSON(`/api/analytics/token-trend?model=${encodeURIComponent(model)}`, { signal: controller.signal });
+    const response = await getTrendResponse(model, controller.signal);
     if (sequence !== state.trendSequence) return;
     trendRange.textContent = fmtRange(response.range);
-    const warning = response.partial ? providerWarning(response) : '';
+    const warning = response.partial
+      ? (model === ALL_MODELS_VALUE ? '部分模型或站点趋势加载失败，已显示可用数据。' : providerWarning(response))
+      : '';
     setModuleMessage(trendError, warning, warning ? 'warning' : 'error');
     const rendered = window.DashboardCharts.renderTokenTrend(trendCanvas, response.items || []);
     trendEmpty.classList.toggle('hidden', rendered);
