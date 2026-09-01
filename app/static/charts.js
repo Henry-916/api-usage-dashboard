@@ -56,6 +56,24 @@
     if (!window.Chart) throw new Error('Chart.js 未加载');
   }
 
+  function ensureModelTooltipPositioner() {
+    const positioners = window.Chart?.Tooltip?.positioners;
+    if (!positioners || positioners.modelAvoidCenter) return;
+
+    positioners.modelAvoidCenter = function (elements, eventPosition) {
+      const arc = elements?.[0]?.element;
+      if (!arc) return eventPosition;
+
+      const angle = (arc.startAngle + arc.endAngle) / 2;
+      return {
+        x: arc.x + Math.cos(angle) * arc.outerRadius,
+        y: arc.y + arc.innerRadius * 0.5,
+        xAlign: 'center',
+        yAlign: 'top'
+      };
+    };
+  }
+
   function prefersReducedMotion() {
     return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   }
@@ -126,6 +144,7 @@
 
   function renderModelDistribution(canvas, items, mode) {
     ensureChart();
+    ensureModelTooltipPositioner();
     destroyModel();
     const rows = (items || []).map(item => ({ item, value: modelValue(item, mode) }))
       .filter(row => row.value != null && row.value > 0);
@@ -167,6 +186,7 @@
             }
           },
           tooltip: {
+            position: 'modelAvoidCenter',
             backgroundColor: 'rgba(12, 16, 26, 0.95)',
             borderColor: 'rgba(255, 255, 255, 0.12)',
             borderWidth: 1,

@@ -818,6 +818,7 @@ h2 {
 
 .compact-table-wrap {
   margin-top: 0;
+  overflow-y: hidden;
 }
 
 .compact-table {
