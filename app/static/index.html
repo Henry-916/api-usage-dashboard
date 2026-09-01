@@ -60,6 +60,11 @@
       <div class="model-distribution-grid">
         <div class="chart-box doughnut-box">
           <canvas id="modelChart" aria-label="模型分布图"></canvas>
+          <div id="modelCenterStat" class="chart-center-stat hidden" aria-hidden="true">
+            <span class="chart-center-label">TOTAL</span>
+            <strong id="modelCenterValue" class="chart-center-value tabular-nums">—</strong>
+            <span id="modelCenterUnit" class="chart-center-unit"></span>
+          </div>
           <div id="modelEmpty" class="chart-empty hidden">暂无模型用量数据</div>
         </div>
         <div class="table-wrap compact-table-wrap">

@@ -416,6 +416,15 @@ h2 {
   background: var(--bad);
 }
 
+.status.skeleton-status {
+  background: var(--text-dim);
+  box-shadow: none;
+}
+
+.status.skeleton-status::after {
+  display: none;
+}
+
 @keyframes pulseGlow {
   0%, 100% { transform: scale(1); opacity: 0.3; }
   50% { transform: scale(1.6); opacity: 0; }
@@ -452,6 +461,28 @@ h2 {
   right: 0;
   height: 1px;
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.16), transparent);
+  transition: all 0.25s ease;
+}
+
+.card.brand-uu-api::before {
+  height: 2px;
+  background: linear-gradient(90deg, #6366f1 0%, #a855f7 100%);
+  opacity: 0.95;
+  box-shadow: 0 0 12px rgba(99, 102, 241, 0.45);
+}
+
+.card.brand-yundu::before {
+  height: 2px;
+  background: linear-gradient(90deg, #38bdf8 0%, #06b6d4 100%);
+  opacity: 0.95;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.45);
+}
+
+.card.brand-mytokk::before {
+  height: 2px;
+  background: linear-gradient(90deg, #10b981 0%, #34d399 100%);
+  opacity: 0.95;
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.45);
 }
 
 .card:hover {
@@ -634,6 +665,52 @@ h2 {
   height: 290px;
   display: grid;
   place-items: center;
+  position: relative;
+}
+
+.chart-center-stat {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  text-align: center;
+  z-index: 2;
+  margin-bottom: 26px;
+}
+
+.chart-center-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.chart-center-value {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chart-center-unit {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent-light);
+  margin-top: 3px;
 }
 
 .trend-box {
@@ -1152,25 +1229,110 @@ h2 {
 }
 
 .usage-latency-first {
+  font-weight: 600;
+  transition: color 0.15s ease;
+}
+
+.usage-latency-ttft-good {
+  color: var(--good-light);
+}
+
+.usage-latency-ttft-warn {
   color: var(--warn-light);
 }
 
+.usage-latency-ttft-bad {
+  color: var(--bad-light);
+}
+
+.usage-latency-ttft-neutral {
+  color: var(--muted);
+}
+
 .usage-latency-total {
-  color: var(--good-light);
+  color: var(--text-secondary);
+  font-weight: 500;
 }
 
 .latency-bar {
   position: relative;
   height: 4px;
   border-radius: var(--radius-pill);
-  background: rgba(16, 185, 129, 0.2);
+  background: rgba(255, 255, 255, 0.08);
   overflow: hidden;
 }
 
 .latency-fill-first {
   height: 100%;
   border-radius: var(--radius-pill);
-  background: var(--warn);
+  background: var(--accent);
+  transition: width 0.3s ease;
+}
+
+/* ==========================================================================
+   Skeleton Shimmer Loading
+   ========================================================================== */
+
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.shimmer-placeholder {
+  position: relative;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: var(--radius-sm);
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.shimmer-placeholder::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.06) 35%,
+    rgba(255, 255, 255, 0.14) 50%,
+    rgba(255, 255, 255, 0.06) 65%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  animation: shimmer 1.6s ease-in-out infinite;
+}
+
+.shimmer-card-title {
+  width: 90px;
+  height: 16px;
+  border-radius: 4px;
+}
+
+.shimmer-card-balance {
+  width: 140px;
+  height: 32px;
+  margin: 18px 0 2px;
+  border-radius: 6px;
+}
+
+.shimmer-card-sublabel {
+  width: 80px;
+  height: 12px;
+  margin-top: 4px;
+  border-radius: 4px;
+}
+
+.shimmer-metric-block {
+  height: 48px;
+  border-radius: var(--radius-md);
+}
+
+.shimmer-summary-num {
+  width: 110px;
+  height: 28px;
+  border-radius: 6px;
 }
 
 .usage-time {
@@ -1267,7 +1429,8 @@ h2 {
 @media (prefers-reduced-motion: reduce) {
   :where(#modelBody).model-sort-transition tr,
   .trend-box.trend-refreshed canvas,
-  .trend-box.is-switching::after {
+  .trend-box.is-switching::after,
+  .shimmer-placeholder::after {
     animation: none;
   }
   .trend-box.is-switching canvas {
@@ -1275,7 +1438,8 @@ h2 {
     transform: none;
     filter: none;
   }
-  .trend-box canvas, .model-picker select, .primary, .card {
+  .trend-box canvas, .model-picker select, .primary, .card,
+  .usage-latency-first, .latency-fill-first {
     transition: none;
   }
 }

@@ -32,6 +32,10 @@ const summaryCost = document.querySelector('#summaryCost');
 const summaryRequests = document.querySelector('#summaryRequests');
 const summaryTokens = document.querySelector('#summaryTokens');
 
+const modelCenterStat = document.querySelector('#modelCenterStat');
+const modelCenterValue = document.querySelector('#modelCenterValue');
+const modelCenterUnit = document.querySelector('#modelCenterUnit');
+
 // State
 const state = {
   modelResponse: null,
@@ -54,9 +58,88 @@ const STORAGE_ALL_MODELS_KEY = 'api-usage-dashboard.selected-trend-all-models';
 const TrendSelection = window.DashboardTrendSelection;
 const ALL_MODELS_SELECTION = TrendSelection.ALL_MODELS_SELECTION;
 
-// Formatters
+// Formatters & Utilities
 const isFiniteNumber = value => value !== null && value !== '' && Number.isFinite(Number(value));
 const isYuanLabel = label => ['credits', '¥', '￥', 'cny'].includes(String(label ?? '').trim().toLowerCase());
+
+function prefersReducedMotion() {
+  return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+function providerBrandClass(item) {
+  const rawSlug = String(item?.provider || item?.slug || '').trim().toLowerCase();
+  const rawName = String(item?.provider_name || item?.name || '').trim().toLowerCase();
+  const combined = `${rawSlug} ${rawName}`;
+  if (combined.includes('uu')) return 'brand-uu-api';
+  if (combined.includes('yundu') || combined.includes('云渡')) return 'brand-yundu';
+  if (combined.includes('mytokk') || combined.includes('tokk')) return 'brand-mytokk';
+  return 'brand-default';
+}
+
+function animateCountUp(element, targetVal, { formatter = val => String(Math.round(val)), duration = 380, fallback = '—', animate = false } = {}) {
+  if (!element) return;
+  if (!isFiniteNumber(targetVal)) {
+    if (element._currentAnimation) cancelAnimationFrame(element._currentAnimation);
+    element._currentAnimation = null;
+    element._currentVal = null;
+    element.textContent = fallback;
+    return;
+  }
+  const end = Number(targetVal);
+  if (!animate || prefersReducedMotion()) {
+    if (element._currentAnimation) cancelAnimationFrame(element._currentAnimation);
+    element._currentAnimation = null;
+    element._currentVal = end;
+    element.textContent = formatter(end);
+    return;
+  }
+  const start = isFiniteNumber(element._currentVal) ? Number(element._currentVal) : 0;
+  const startTime = performance.now();
+  element._currentVal = end;
+
+  function step(now) {
+    const elapsed = now - startTime;
+    const progress = Math.min(1, elapsed / duration);
+    const ease = 1 - Math.pow(1 - progress, 3);
+    const current = start + (end - start) * ease;
+    element.textContent = formatter(current);
+    if (progress < 1) {
+      element._currentAnimation = requestAnimationFrame(step);
+    } else {
+      element.textContent = formatter(end);
+      element._currentAnimation = null;
+    }
+  }
+  if (element._currentAnimation) cancelAnimationFrame(element._currentAnimation);
+  element._currentAnimation = requestAnimationFrame(step);
+}
+
+function renderSkeletonSummary() {
+  summaryCost.innerHTML = '<span class="shimmer-placeholder shimmer-summary-num"></span>';
+  summaryRequests.innerHTML = '<span class="shimmer-placeholder shimmer-summary-num"></span>';
+  summaryTokens.innerHTML = '<span class="shimmer-placeholder shimmer-summary-num"></span>';
+}
+
+function renderSkeletonCards() {
+  cards.innerHTML = [1, 2, 3].map(() => `
+    <article class="card brand-default">
+      <div class="card-top">
+        <div>
+          <span class="shimmer-placeholder shimmer-card-title"></span>
+        </div>
+        <span class="status skeleton-status"></span>
+      </div>
+      <div class="shimmer-placeholder shimmer-card-balance"></div>
+      <div class="shimmer-placeholder shimmer-card-sublabel"></div>
+      <div class="metric-grid">
+        <div class="shimmer-placeholder shimmer-metric-block"></div>
+        <div class="shimmer-placeholder shimmer-metric-block"></div>
+        <div class="shimmer-placeholder shimmer-metric-block"></div>
+        <div class="shimmer-placeholder shimmer-metric-block"></div>
+      </div>
+    </article>
+  `).join('');
+}
 
 const fmtCurrency = (value, label, digits = 4) => {
   if (!isFiniteNumber(value)) return '—';
@@ -141,9 +224,22 @@ function renderLatencyCell(firstTokenMs, durationMs) {
   const ratio = Number.isFinite(first) && Number.isFinite(total) && total > 0
     ? Math.min(95, Math.max(8, Math.round((first / total) * 100)))
     : 45;
+
+  let ttftColorClass = 'usage-latency-ttft-neutral';
+  if (isFiniteNumber(firstTokenMs)) {
+    const ms = Number(firstTokenMs);
+    if (ms < 1000) {
+      ttftColorClass = 'usage-latency-ttft-good';
+    } else if (ms <= 3000) {
+      ttftColorClass = 'usage-latency-ttft-warn';
+    } else {
+      ttftColorClass = 'usage-latency-ttft-bad';
+    }
+  }
+
   return `<div class="usage-latency">
     <div class="latency-metrics">
-      <span class="usage-latency-first" title="首字耗时 (TTFT)">${esc(firstStr)}</span>
+      <span class="usage-latency-first ${ttftColorClass}" title="首字耗时 (TTFT)">${esc(firstStr)}</span>
       <span class="latency-slash">/</span>
       <span class="usage-latency-total" title="总耗时">${esc(totalStr)}</span>
     </div>
@@ -261,11 +357,12 @@ async function loadProviderStatus() {
 }
 
 // Render Provider Cards
-function renderCards(items) {
-  cards.innerHTML = items.map(item => {
+function renderCards(items, { animate = false } = {}) {
+  cards.innerHTML = items.map((item, index) => {
     const cost = item.today_actual_cost ?? item.today_cost;
     const hasError = Boolean(item.error);
-    return `<article class="card">
+    const brandClass = providerBrandClass(item);
+    return `<article class="card ${brandClass}">
       <div class="card-top">
         <div>
           <p class="eyebrow">${esc(item.provider)}</p>
@@ -273,21 +370,44 @@ function renderCards(items) {
         </div>
         <span class="status ${hasError ? 'bad' : ''}"></span>
       </div>
-      <div class="balance">${fmtMoney(item.balance, item.currency_label)}</div>
+      <div class="balance" data-card-balance="${index}">${fmtMoney(item.balance, item.currency_label)}</div>
       <div class="muted card-sublabel">当前账户余额</div>
       <div class="metric-grid">
-        <div class="metric"><span>今日消费</span><strong>${fmtMoney(cost, item.currency_label)}</strong></div>
-        <div class="metric"><span>今日请求</span><strong>${fmtNum(item.today_requests)}</strong></div>
+        <div class="metric"><span>今日消费</span><strong data-card-cost="${index}">${fmtMoney(cost, item.currency_label)}</strong></div>
+        <div class="metric"><span>今日请求</span><strong data-card-req="${index}">${fmtNum(item.today_requests)}</strong></div>
         <div class="metric"><span>RPM / TPM</span><strong>${fmtNum(item.rpm)} / ${fmtNum(item.tpm)}</strong></div>
-        <div class="metric"><span>今日 Token</span><strong>${fmtCompact(item.today_tokens)}</strong></div>
+        <div class="metric"><span>今日 Token</span><strong data-card-tok="${index}">${fmtCompact(item.today_tokens)}</strong></div>
       </div>
       ${hasError ? `<div class="error">${esc(item.error)}</div>` : ''}
     </article>`;
   }).join('');
+
+  if (animate) {
+    items.forEach((item, index) => {
+      const cost = item.today_actual_cost ?? item.today_cost;
+      const balanceEl = cards.querySelector(`[data-card-balance="${index}"]`);
+      const costEl = cards.querySelector(`[data-card-cost="${index}"]`);
+      const reqEl = cards.querySelector(`[data-card-req="${index}"]`);
+      const tokEl = cards.querySelector(`[data-card-tok="${index}"]`);
+
+      if (isFiniteNumber(item.balance)) {
+        animateCountUp(balanceEl, item.balance, { formatter: v => fmtMoney(v, item.currency_label), animate: true });
+      }
+      if (isFiniteNumber(cost)) {
+        animateCountUp(costEl, cost, { formatter: v => fmtMoney(v, item.currency_label), animate: true });
+      }
+      if (isFiniteNumber(item.today_requests)) {
+        animateCountUp(reqEl, item.today_requests, { formatter: v => fmtNum(Math.round(v)), animate: true });
+      }
+      if (isFiniteNumber(item.today_tokens)) {
+        animateCountUp(tokEl, item.today_tokens, { formatter: v => fmtCompact(Math.round(v)), animate: true });
+      }
+    });
+  }
 }
 
 // Render Summary Card
-function renderSummaryCard(items) {
+function renderSummaryCard(items, { animate = false } = {}) {
   const validItems = items.filter(item => !item.error);
   const sumField = field => {
     const values = validItems.map(item => item[field]).filter(isFiniteNumber).map(Number);
@@ -313,32 +433,49 @@ function renderSummaryCard(items) {
     }
   }
 
-  let costText;
-  if (hasUngroupedCost) {
-    costText = fmtMoney(null, '');
-  } else if (costGroups.size === 0) {
-    costText = fmtMoney(null, '');
+  if (hasUngroupedCost || costGroups.size === 0) {
+    animateCountUp(summaryCost, null, { fallback: '—', animate: false });
   } else if (costGroups.size === 1) {
     const { sum, complete, label } = [...costGroups.values()][0];
-    costText = complete ? fmtMoney(sum, label) : fmtMoney(null, label);
+    if (complete) {
+      animateCountUp(summaryCost, sum, { formatter: v => fmtMoney(v, label), animate });
+    } else {
+      animateCountUp(summaryCost, null, { fallback: fmtMoney(null, label), animate: false });
+    }
   } else {
+    // Multi cost group text: direct assignment, no CountUp
     const parts = [...costGroups.entries()].map(([group, { sum, complete, label }]) => {
       const amount = complete ? fmtMoney(sum, label) : fmtMoney(null, label);
       return `${group} ${amount}`;
     });
-    costText = parts.join(' · ');
+    if (summaryCost._currentAnimation) cancelAnimationFrame(summaryCost._currentAnimation);
+    summaryCost._currentAnimation = null;
+    summaryCost._currentVal = null;
+    summaryCost.textContent = parts.join(' · ');
   }
-  summaryCost.textContent = costText;
-  summaryRequests.textContent = fmtNum(sumField('today_requests'));
-  summaryTokens.textContent = fmtCompact(sumField('today_tokens'));
+
+  animateCountUp(summaryRequests, sumField('today_requests'), { formatter: v => fmtNum(Math.round(v)), animate });
+  animateCountUp(summaryTokens, sumField('today_tokens'), { formatter: v => fmtCompact(Math.round(v)), animate });
 }
 
-async function loadAccountCards() {
+async function loadAccountCards({ animate = false } = {}) {
   try {
     const items = await getJSON('/api/dashboard');
-    renderSummaryCard(items);
-    renderCards(items);
+    renderSummaryCard(items, { animate });
+    renderCards(items, { animate });
   } catch (error) {
+    const hadInitialSkeleton = Boolean(
+      cards.querySelector('.shimmer-placeholder')
+      || summaryCost.querySelector('.shimmer-placeholder')
+      || summaryRequests.querySelector('.shimmer-placeholder')
+      || summaryTokens.querySelector('.shimmer-placeholder')
+    );
+    if (hadInitialSkeleton) {
+      cards.innerHTML = '';
+      summaryCost.textContent = '—';
+      summaryRequests.textContent = '—';
+      summaryTokens.textContent = '—';
+    }
     notice.textContent = `账户卡片加载失败：${error.message}`;
     notice.classList.remove('hidden');
   }
@@ -547,11 +684,73 @@ function renderModelTable(items, { animate = false } = {}) {
   if (animate) animateModelTable();
 }
 
+function updateModelCenterStat(rendered) {
+  if (!modelCenterStat || !modelCenterValue) return;
+  if (!rendered || !state.modelResponse) {
+    modelCenterStat.classList.add('hidden');
+    return;
+  }
+  const items = state.modelResponse.items || [];
+  if (!items.length) {
+    modelCenterStat.classList.add('hidden');
+    return;
+  }
+
+  if (state.modelMode === 'token') {
+    const totalTokens = items.reduce((sum, item) => {
+      const val = Number(item.total_tokens);
+      return isFiniteNumber(val) ? sum + val : sum;
+    }, 0);
+    modelCenterValue.textContent = fmtCompact(totalTokens);
+    if (modelCenterUnit) modelCenterUnit.textContent = 'Tokens';
+    modelCenterStat.classList.remove('hidden');
+  } else if (state.modelMode === 'cost') {
+    const comparable = Boolean(state.modelResponse?.cost_capability?.comparable);
+    if (!comparable) {
+      modelCenterStat.classList.add('hidden');
+      return;
+    }
+    let totalCost = 0;
+    let complete = true;
+    let label = '';
+    for (const item of items) {
+      if (!Array.isArray(item.costs) || item.costs.length === 0) {
+        complete = false;
+        break;
+      }
+      for (const cost of item.costs) {
+        if (!isFiniteNumber(cost?.actual)) {
+          complete = false;
+          break;
+        }
+        totalCost += Number(cost.actual);
+        if (!label && Array.isArray(cost.labels) && cost.labels.length) {
+          label = cost.labels[0];
+        }
+      }
+      if (!complete) break;
+    }
+    if (complete) {
+      modelCenterValue.textContent = fmtMoney(totalCost, label);
+      if (modelCenterUnit) modelCenterUnit.textContent = '实际消费';
+      modelCenterStat.classList.remove('hidden');
+    } else {
+      modelCenterValue.textContent = '—';
+      if (modelCenterUnit) modelCenterUnit.textContent = '实际消费';
+      modelCenterStat.classList.remove('hidden');
+    }
+  }
+}
+
 function renderModelChart() {
   const response = state.modelResponse;
-  if (!response) return;
+  if (!response) {
+    updateModelCenterStat(false);
+    return;
+  }
   const rendered = window.DashboardCharts.renderModelDistribution(modelCanvas, sortModelItems(response.items || []), state.modelMode);
   modelEmpty.classList.toggle('hidden', rendered);
+  updateModelCenterStat(rendered);
 }
 
 function renderModelViews({ animate = false } = {}) {
@@ -767,9 +966,11 @@ function setRefreshButtonLoading(loading) {
 
 // Initial Load & Polling (preserving independent promises per AGENTS.md)
 async function initialLoad() {
+  renderSkeletonSummary();
+  renderSkeletonCards();
   await Promise.allSettled([
     loadProviderStatus(),
-    loadAccountCards(),
+    loadAccountCards({ animate: true }),
     loadRecentUsage({ resetPage: true }),
     loadModels()
   ]);
@@ -786,7 +987,7 @@ refreshBtn.addEventListener('click', async () => {
     }
     await Promise.allSettled([
       loadProviderStatus(),
-      loadAccountCards(),
+      loadAccountCards({ animate: true }),
       loadRecentUsage({ resetPage: true }),
       loadModels()
     ]);
@@ -797,11 +998,11 @@ refreshBtn.addEventListener('click', async () => {
 
 initialLoad();
 
-// 60-second lightweight poll (does not poll models; refreshes current trend)
+// 60-second lightweight poll (does not poll models; refreshes current trend, no countup/skeleton)
 setInterval(() => {
   Promise.allSettled([
     loadProviderStatus(),
-    loadAccountCards(),
+    loadAccountCards({ animate: false }),
     loadRecentUsage(),
     loadTrend(state.selectedModel, { silent: true })
   ]);
