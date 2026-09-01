@@ -42,12 +42,32 @@ def calculate_cache_hit_rate(*, input_tokens: int, cache_read_tokens: int, cache
     return cache_read_tokens / denominator * 100.0
 
 
+def _nullable_sum(rows: Iterable[ModelUsageStat], field: str) -> float | None:
+    values = [getattr(row, field) for row in rows]
+    if any(value is None for value in values):
+        return None
+    return sum(float(value) for value in values)
+
+
 def _cost_groups_for_model(rows: Iterable[ModelUsageStat]) -> list[dict]:
-    groups: dict[str, _CostAccumulator] = {}
+    by_group: dict[str, list[ModelUsageStat]] = defaultdict(list)
     for row in rows:
-        accumulator = groups.setdefault(row.cost_group, _CostAccumulator(labels=set()))
-        accumulator.add(label=row.currency_label, actual=row.actual_cost, standard=row.standard_cost)
-    return [groups[key].to_dict(key) for key in sorted(groups)]
+        by_group[row.cost_group].append(row)
+    result: list[dict] = []
+    for group in sorted(by_group):
+        group_rows = by_group[group]
+        accumulator = _CostAccumulator(labels=set())
+        for row in group_rows:
+            accumulator.add(label=row.currency_label, actual=row.actual_cost, standard=row.standard_cost)
+        item = accumulator.to_dict(group)
+        item["actual_breakdown"] = {
+            "input": _nullable_sum(group_rows, "input_actual_cost"),
+            "output": _nullable_sum(group_rows, "output_actual_cost"),
+            "cache_creation": _nullable_sum(group_rows, "cache_creation_actual_cost"),
+            "cache_read": _nullable_sum(group_rows, "cache_read_actual_cost"),
+        }
+        result.append(item)
+    return result
 
 
 def _cost_groups_for_trend(rows: Iterable[TokenTrendPoint]) -> list[dict]:
@@ -70,6 +90,10 @@ def merge_model_stats(rows: Iterable[ModelUsageStat]) -> list[dict]:
             "model": model,
             "requests": sum(row.requests for row in group_rows),
             "total_tokens": sum(row.total_tokens for row in group_rows),
+            "input_tokens": sum(row.input_tokens for row in group_rows),
+            "output_tokens": sum(row.output_tokens for row in group_rows),
+            "cache_creation_tokens": sum(row.cache_creation_tokens for row in group_rows),
+            "cache_read_tokens": sum(row.cache_read_tokens for row in group_rows),
             "costs": _cost_groups_for_model(group_rows),
         })
     result.sort(key=lambda item: (-item["total_tokens"], item["model"].lower(), item["model"]))

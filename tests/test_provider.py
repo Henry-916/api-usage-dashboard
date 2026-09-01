@@ -44,10 +44,19 @@ async def test_snapshot_and_usage_parsing():
 async def test_models_contract_excludes_model_and_sets_requested_source():
     auth=FakeCredentialSource("Bearer secret")
     def handler(request:httpx.Request)->httpx.Response:
-        params=request.url.params; assert params["start_date"]=="2026-08-26"; assert params["end_date"]=="2026-08-27"; assert params["model_source"]=="requested"; assert "model" not in params; assert params["group_id"]=="group-a"; assert params.get_list("timezone")==["Asia/Shanghai"]
-        return httpx.Response(200,json={"data":{"models":[{"model":"gpt-test","requests":"4","total_tokens":"1200","actual_cost":"0.25","cost":"0.50"}]}})
+        params=request.url.params
+        assert params["start_date"]=="2026-08-26"; assert params["end_date"]=="2026-08-27"; assert "model" not in params; assert params["group_id"]=="group-a"; assert params.get_list("timezone")==["Asia/Shanghai"]
+        if request.url.path.endswith("/usage/dashboard/models"):
+            assert params["model_source"]=="requested"
+            return httpx.Response(200,json={"data":{"models":[{"model":"gpt-test","requests":"4","total_tokens":"1200","input_tokens":"700","output_tokens":"100","cache_creation_tokens":"50","cache_read_tokens":"350","actual_cost":"0.25","cost":"0.50"}]}})
+        if request.url.path.endswith("/usage"):
+            assert "model_source" not in params; assert params["page"]=="1"; assert params["page_size"]=="100"
+            return httpx.Response(200,json={"data":{"items":[{"requested_model":"gpt-test","input_cost":"0.20","output_cost":"0.10","cache_creation_cost":"0.05","cache_read_cost":"0.15","total_cost":"0.50","actual_cost":"0.25"}],"total":1,"pages":1}})
+        return httpx.Response(404)
     client=UsageProviderClient(config(),auth,transport=httpx.MockTransport(handler)); rows=await client.get_dashboard_models(start_date="2026-08-26",end_date="2026-08-27",filters={"model":"must-not-leak","model_source":"other","group_id":"group-a"}); await client.close()
-    assert rows[0].model=="gpt-test"; assert rows[0].actual_cost==0.25
+    row=rows[0]; assert row.model=="gpt-test"; assert row.actual_cost==0.25
+    assert (row.input_tokens,row.output_tokens,row.cache_creation_tokens,row.cache_read_tokens)==(700,100,50,350)
+    assert row.input_actual_cost==0.10; assert row.output_actual_cost==0.05; assert row.cache_creation_actual_cost==0.025; assert row.cache_read_actual_cost==0.075
 
 
 @pytest.mark.asyncio

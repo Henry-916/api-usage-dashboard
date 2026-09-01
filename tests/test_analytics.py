@@ -2,8 +2,8 @@ from app.analytics import calculate_cache_hit_rate,cost_capability,merge_model_s
 from app.models import ModelUsageStat,TokenTrendPoint
 
 
-def model_row(provider,model,requests,tokens,actual,standard,group,label="credits"):
-    return ModelUsageStat(provider=provider,provider_name=provider,model=model,requests=requests,total_tokens=tokens,actual_cost=actual,standard_cost=standard,cost_group=group,currency_label=label)
+def model_row(provider,model,requests,tokens,actual,standard,group,label="credits",input_tokens=0,output_tokens=0,cache_read=0,cache_create=0,input_actual=None,output_actual=None,cache_read_actual=None,cache_create_actual=None):
+    return ModelUsageStat(provider=provider,provider_name=provider,model=model,requests=requests,total_tokens=tokens,actual_cost=actual,standard_cost=standard,cost_group=group,currency_label=label,input_tokens=input_tokens,output_tokens=output_tokens,cache_read_tokens=cache_read,cache_creation_tokens=cache_create,input_actual_cost=input_actual,output_actual_cost=output_actual,cache_read_actual_cost=cache_read_actual,cache_creation_actual_cost=cache_create_actual)
 
 
 def trend_row(provider,date,input_tokens,output_tokens,cache_read,cache_create,actual,standard,group):
@@ -15,7 +15,7 @@ def test_cache_hit_rate_matches_uu_formula():
 
 
 def test_merge_model_stats_merges_same_model_and_keeps_cost_groups_separate():
-    items=merge_model_stats([model_row("uuapi","gpt-x",2,100,1.0,2.0,"uuapi"),model_row("yundu","gpt-x",3,200,3.0,5.0,"yundu"),model_row("mytokk","gpt-y",1,50,None,1.0,"mytokk")]); gpt_x=next(item for item in items if item["model"]=="gpt-x"); assert gpt_x["requests"]==5; assert gpt_x["total_tokens"]==300; assert [cost["group"] for cost in gpt_x["costs"]]==["uuapi","yundu"]; gpt_y=next(item for item in items if item["model"]=="gpt-y"); assert gpt_y["costs"][0]["actual"] is None
+    items=merge_model_stats([model_row("uuapi","gpt-x",2,100,1.0,2.0,"uuapi",input_tokens=40,output_tokens=10,cache_read=30,cache_create=20,input_actual=.2,output_actual=.1,cache_read_actual=.4,cache_create_actual=.3),model_row("yundu","gpt-x",3,200,3.0,5.0,"yundu",input_tokens=80,output_tokens=20,cache_read=60,cache_create=40,input_actual=.6,output_actual=.3,cache_read_actual=1.2,cache_create_actual=.9),model_row("mytokk","gpt-y",1,50,None,1.0,"mytokk")]); gpt_x=next(item for item in items if item["model"]=="gpt-x"); assert gpt_x["requests"]==5; assert gpt_x["total_tokens"]==300; assert (gpt_x["input_tokens"],gpt_x["output_tokens"],gpt_x["cache_read_tokens"],gpt_x["cache_creation_tokens"] )==(120,30,90,60); assert [cost["group"] for cost in gpt_x["costs"]]==["uuapi","yundu"]; assert gpt_x["costs"][0]["actual_breakdown"]["input"]==.2; gpt_y=next(item for item in items if item["model"]=="gpt-y"); assert gpt_y["costs"][0]["actual"] is None
 
 
 def test_same_cost_group_with_missing_cost_stays_unknown_not_zero():

@@ -94,6 +94,29 @@
     return Number.isFinite(tokens) ? tokens : 0;
   }
 
+  function modelTooltipLines(item, mode, value) {
+    if (mode !== 'cost') {
+      return [
+        ` 用量: ${compact(value)} Tokens`,
+        ` 输入 Tokens: ${compact(item.input_tokens)} Tokens`,
+        ` 输出 Tokens: ${compact(item.output_tokens)} Tokens`,
+        ` 缓存创建: ${compact(item.cache_creation_tokens)} Tokens`,
+        ` 缓存读取: ${compact(item.cache_read_tokens)} Tokens`
+      ];
+    }
+    const cost = Array.isArray(item.costs) && item.costs.length === 1 ? item.costs[0] : null;
+    const labels = Array.isArray(cost?.labels) ? cost.labels : [];
+    const label = labels[0] || '';
+    const breakdown = cost?.actual_breakdown || {};
+    return [
+      ` 实际消费: ${currencyText(value, label)}`,
+      ` 输入 Tokens: ${currencyText(breakdown.input, label)}`,
+      ` 输出 Tokens: ${currencyText(breakdown.output, label)}`,
+      ` 缓存创建: ${currencyText(breakdown.cache_creation, label)}`,
+      ` 缓存读取: ${currencyText(breakdown.cache_read, label)}`
+    ];
+  }
+
   function renderModelDistribution(canvas, items, mode) {
     ensureChart();
     destroyModel();
@@ -148,10 +171,8 @@
             bodyFont: { family: "'JetBrains Mono', monospace", size: 11 },
             callbacks: {
               label(context) {
-                const value = context.raw;
-                return mode === 'cost'
-                  ? ` 实际消费: ${Number(value).toFixed(5)}`
-                  : ` 用量: ${compact(value)} Tokens`;
+                const row = rows[context.dataIndex];
+                return row ? modelTooltipLines(row.item, mode, context.raw) : [];
               }
             }
           }

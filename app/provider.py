@@ -165,6 +165,61 @@ class UsageProviderClient:
                 return record
         return None
 
+    async def _get_model_actual_cost_breakdowns(self, *, start_date: str, end_date: str, filters: dict[str, Any] | None = None) -> dict[str, dict[str, float | None]]:
+        component_fields = {
+            "input_actual_cost": "input_cost",
+            "output_actual_cost": "output_cost",
+            "cache_creation_actual_cost": "cache_creation_cost",
+            "cache_read_actual_cost": "cache_read_cost",
+        }
+        sums: dict[str, dict[str, float]] = {}
+        complete: dict[str, dict[str, bool]] = {}
+        page = 1
+        page_size = 100
+        while True:
+            params: dict[str, Any] = {
+                "page": page, "page_size": page_size, "sort_by": "created_at", "sort_order": "desc",
+                "start_date": start_date, "end_date": end_date,
+            }
+            _with_filters(params, filters, exclude={"model", "model_source"})
+            payload = await self._get("/usage", params=params)
+            if not isinstance(payload, dict):
+                break
+            items = payload.get("items", [])
+            if not isinstance(items, list) or not items:
+                break
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                model = str(item.get("requested_model") or item.get("model") or "").strip()
+                if not model:
+                    continue
+                model_sums = sums.setdefault(model, {key: 0.0 for key in component_fields})
+                model_complete = complete.setdefault(model, {key: True for key in component_fields})
+                actual_cost = _number(item.get("actual_cost"))
+                total_cost = _number(item.get("total_cost"))
+                ratio: float | None = None
+                if actual_cost is not None and total_cost is not None:
+                    if total_cost > 0:
+                        ratio = actual_cost / total_cost
+                    elif total_cost == 0 and actual_cost == 0:
+                        ratio = 0.0
+                for target, source in component_fields.items():
+                    component_cost = _number(item.get(source))
+                    if component_cost is None or ratio is None:
+                        model_complete[target] = False
+                    else:
+                        model_sums[target] += component_cost * ratio
+            pages = _integer(payload.get("pages"))
+            total = _integer(payload.get("total"))
+            if (pages is not None and page >= pages) or (total is not None and page * page_size >= total) or len(items) < page_size:
+                break
+            page += 1
+        return {
+            model: {key: values[key] if complete[model][key] else None for key in component_fields}
+            for model, values in sums.items()
+        }
+
     async def get_dashboard_models(self, *, start_date: str, end_date: str, filters: dict[str, Any] | None = None) -> list[ModelUsageStat]:
         params: dict[str, Any] = {"start_date": start_date, "end_date": end_date, "model_source": "requested"}
         _with_filters(params, filters, exclude={"model", "model_source"})
@@ -186,7 +241,23 @@ class UsageProviderClient:
                 requests=max(0, _integer(item.get("requests")) or 0), total_tokens=max(0, _integer(item.get("total_tokens")) or 0),
                 actual_cost=_number(item.get("actual_cost")), standard_cost=_number(item.get("cost")),
                 cost_group=self.config.cost_group, currency_label=self.config.currency_label,
+                input_tokens=max(0, _integer(item.get("input_tokens")) or 0), output_tokens=max(0, _integer(item.get("output_tokens")) or 0),
+                cache_creation_tokens=max(0, _integer(item.get("cache_creation_tokens")) or 0), cache_read_tokens=max(0, _integer(item.get("cache_read_tokens")) or 0),
             ))
+        if not result:
+            return result
+        try:
+            breakdowns = await self._get_model_actual_cost_breakdowns(start_date=start_date, end_date=end_date, filters=filters)
+        except (httpx.HTTPError, ProviderError):
+            breakdowns = {}
+        for row in result:
+            breakdown = breakdowns.get(row.model)
+            if not breakdown:
+                continue
+            row.input_actual_cost = breakdown["input_actual_cost"]
+            row.output_actual_cost = breakdown["output_actual_cost"]
+            row.cache_creation_actual_cost = breakdown["cache_creation_actual_cost"]
+            row.cache_read_actual_cost = breakdown["cache_read_actual_cost"]
         return result
 
     async def get_token_trend(self, *, start_date: str, end_date: str, granularity: str, model: str, filters: dict[str, Any] | None = None) -> list[TokenTrendPoint]:
