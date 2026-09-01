@@ -93,14 +93,26 @@ def merge_model_stats(rows: Iterable[ModelUsageStat]) -> list[dict]:
         by_model[row.model].append(row)
     result: list[dict] = []
     for model, group_rows in by_model.items():
+        input_tokens = _nullable_int_sum(group_rows, "input_tokens")
+        output_tokens = _nullable_int_sum(group_rows, "output_tokens")
+        cache_creation_tokens = _nullable_int_sum(group_rows, "cache_creation_tokens")
+        cache_read_tokens = _nullable_int_sum(group_rows, "cache_read_tokens")
+        cache_hit_rate = None
+        if input_tokens is not None and cache_creation_tokens is not None and cache_read_tokens is not None:
+            cache_hit_rate = calculate_cache_hit_rate(
+                input_tokens=input_tokens,
+                cache_read_tokens=cache_read_tokens,
+                cache_creation_tokens=cache_creation_tokens,
+            )
         result.append({
             "model": model,
             "requests": sum(row.requests for row in group_rows),
             "total_tokens": sum(row.total_tokens for row in group_rows),
-            "input_tokens": _nullable_int_sum(group_rows, "input_tokens"),
-            "output_tokens": _nullable_int_sum(group_rows, "output_tokens"),
-            "cache_creation_tokens": _nullable_int_sum(group_rows, "cache_creation_tokens"),
-            "cache_read_tokens": _nullable_int_sum(group_rows, "cache_read_tokens"),
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "cache_creation_tokens": cache_creation_tokens,
+            "cache_read_tokens": cache_read_tokens,
+            "cache_hit_rate": cache_hit_rate,
             "costs": _cost_groups_for_model(group_rows),
         })
     result.sort(key=lambda item: (-item["total_tokens"], item["model"].lower(), item["model"]))

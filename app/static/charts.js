@@ -97,13 +97,17 @@
   }
 
   function modelTooltipLines(item, mode, value) {
+    const cacheHitRate = item.cache_hit_rate == null || item.cache_hit_rate === '' || !Number.isFinite(Number(item.cache_hit_rate))
+      ? '—'
+      : `${Number(item.cache_hit_rate).toFixed(1)}%`;
     if (mode !== 'cost') {
       return [
         ` 用量: ${compact(value)} Tokens`,
         ` 输入 Tokens: ${compact(item.input_tokens)} Tokens`,
         ` 输出 Tokens: ${compact(item.output_tokens)} Tokens`,
         ` 缓存创建: ${compact(item.cache_creation_tokens)} Tokens`,
-        ` 缓存读取: ${compact(item.cache_read_tokens)} Tokens`
+        ` 缓存读取: ${compact(item.cache_read_tokens)} Tokens`,
+        ` 缓存命中率: ${cacheHitRate}`
       ];
     }
     const cost = Array.isArray(item.costs) && item.costs.length === 1 ? item.costs[0] : null;
@@ -115,7 +119,8 @@
       ` 输入 Tokens: ${currencyText(breakdown.input, label)}`,
       ` 输出 Tokens: ${currencyText(breakdown.output, label)}`,
       ` 缓存创建: ${currencyText(breakdown.cache_creation, label)}`,
-      ` 缓存读取: ${currencyText(breakdown.cache_read, label)}`
+      ` 缓存读取: ${currencyText(breakdown.cache_read, label)}`,
+      ` 缓存命中率: ${cacheHitRate}`
     ];
   }
 

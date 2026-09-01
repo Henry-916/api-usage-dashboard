@@ -15,7 +15,7 @@ def test_cache_hit_rate_matches_uu_formula():
 
 
 def test_merge_model_stats_merges_same_model_and_keeps_cost_groups_separate():
-    items=merge_model_stats([model_row("uuapi","gpt-x",2,100,1.0,2.0,"uuapi",input_tokens=40,output_tokens=10,cache_read=30,cache_create=20,input_actual=.2,output_actual=.1,cache_read_actual=.4,cache_create_actual=.3),model_row("yundu","gpt-x",3,200,3.0,5.0,"yundu",input_tokens=80,output_tokens=20,cache_read=60,cache_create=40,input_actual=.6,output_actual=.3,cache_read_actual=1.2,cache_create_actual=.9),model_row("mytokk","gpt-y",1,50,None,1.0,"mytokk")]); gpt_x=next(item for item in items if item["model"]=="gpt-x"); assert gpt_x["requests"]==5; assert gpt_x["total_tokens"]==300; assert (gpt_x["input_tokens"],gpt_x["output_tokens"],gpt_x["cache_read_tokens"],gpt_x["cache_creation_tokens"] )==(120,30,90,60); assert [cost["group"] for cost in gpt_x["costs"]]==["uuapi","yundu"]; assert gpt_x["costs"][0]["actual_breakdown"]["input"]==.2; gpt_y=next(item for item in items if item["model"]=="gpt-y"); assert gpt_y["costs"][0]["actual"] is None
+    items=merge_model_stats([model_row("uuapi","gpt-x",2,100,1.0,2.0,"uuapi",input_tokens=40,output_tokens=10,cache_read=30,cache_create=20,input_actual=.2,output_actual=.1,cache_read_actual=.4,cache_create_actual=.3),model_row("yundu","gpt-x",3,200,3.0,5.0,"yundu",input_tokens=80,output_tokens=20,cache_read=60,cache_create=40,input_actual=.6,output_actual=.3,cache_read_actual=1.2,cache_create_actual=.9),model_row("mytokk","gpt-y",1,50,None,1.0,"mytokk")]); gpt_x=next(item for item in items if item["model"]=="gpt-x"); assert gpt_x["requests"]==5; assert gpt_x["total_tokens"]==300; assert (gpt_x["input_tokens"],gpt_x["output_tokens"],gpt_x["cache_read_tokens"],gpt_x["cache_creation_tokens"] )==(120,30,90,60); assert gpt_x["cache_hit_rate"] == 90 / (120 + 90 + 60) * 100; assert [cost["group"] for cost in gpt_x["costs"]]==["uuapi","yundu"]; assert gpt_x["costs"][0]["actual_breakdown"]["input"]==.2; gpt_y=next(item for item in items if item["model"]=="gpt-y"); assert gpt_y["costs"][0]["actual"] is None
 
 
 def test_same_cost_group_with_missing_cost_stays_unknown_not_zero():
@@ -29,6 +29,7 @@ def test_missing_model_token_breakdown_stays_unknown_after_merge():
     assert item["total_tokens"]==100
     assert item["input_tokens"] is None; assert item["output_tokens"] is None
     assert item["cache_creation_tokens"] is None; assert item["cache_read_tokens"] is None
+    assert item["cache_hit_rate"] is None
 
 
 def test_merge_trend_recalculates_cache_hit_after_token_sum_and_sorts_buckets():
