@@ -50,7 +50,9 @@ const state = {
 };
 
 const STORAGE_MODEL_KEY = 'api-usage-dashboard.selected-trend-model';
-const ALL_MODELS_VALUE = '__all_models__';
+const STORAGE_ALL_MODELS_KEY = 'api-usage-dashboard.selected-trend-all-models';
+const TrendSelection = window.DashboardTrendSelection;
+const ALL_MODELS_SELECTION = TrendSelection.ALL_MODELS_SELECTION;
 
 // Formatters
 const isFiniteNumber = value => value !== null && value !== '' && Number.isFinite(Number(value));
@@ -568,20 +570,37 @@ function updateModelModeControls() {
 }
 
 function chooseModel(response) {
-  const available = new Set((response.items || []).map(item => item.model));
-  const stored = localStorage.getItem(STORAGE_MODEL_KEY);
-  if (stored === ALL_MODELS_VALUE && available.size) return ALL_MODELS_VALUE;
-  if (stored && available.has(stored)) return stored;
-  if (stored) localStorage.removeItem(STORAGE_MODEL_KEY);
+  const models = (response.items || []).map(item => item.model);
+  const storedModel = localStorage.getItem(STORAGE_MODEL_KEY);
+  const storedAllModelsRaw = localStorage.getItem(STORAGE_ALL_MODELS_KEY);
+  const storedAllModels = storedAllModelsRaw === null ? null : storedAllModelsRaw === '1';
+  const storedSelection = TrendSelection.resolveStoredSelection(models, storedModel, storedAllModels);
+  if (storedSelection !== null) return storedSelection;
+  if (storedModel) localStorage.removeItem(STORAGE_MODEL_KEY);
+  if (storedAllModels) localStorage.removeItem(STORAGE_ALL_MODELS_KEY);
+  const available = new Set(models);
   if (response.recommended_model && available.has(response.recommended_model)) return response.recommended_model;
   return response.items?.[0]?.model || null;
 }
 
+function persistTrendSelection(selection) {
+  if (TrendSelection.isAllModels(selection)) {
+    localStorage.setItem(STORAGE_ALL_MODELS_KEY, '1');
+    localStorage.removeItem(STORAGE_MODEL_KEY);
+    return;
+  }
+  localStorage.setItem(STORAGE_ALL_MODELS_KEY, '0');
+  if (selection) localStorage.setItem(STORAGE_MODEL_KEY, selection);
+  else localStorage.removeItem(STORAGE_MODEL_KEY);
+}
+
 function renderModelSelect(items, selected) {
-  const options = items.map(item => `<option value="${esc(item.model)}">${esc(item.model)}</option>`).join('');
-  modelSelect.innerHTML = items.length ? `<option value="${ALL_MODELS_VALUE}">全部模型</option>${options}` : '';
+  const options = items.map(item => `<option value="${esc(TrendSelection.encodeOptionValue(item.model))}">${esc(item.model)}</option>`).join('');
+  modelSelect.innerHTML = items.length
+    ? `<option value="${TrendSelection.encodeOptionValue(ALL_MODELS_SELECTION)}">全部模型</option>${options}`
+    : '';
   modelSelect.disabled = !items.length;
-  if (selected) modelSelect.value = selected;
+  if (selected !== null) modelSelect.value = TrendSelection.encodeOptionValue(selected);
 }
 
 async function loadModels({ loadTrendAfter = true } = {}) {
@@ -596,8 +615,8 @@ async function loadModels({ loadTrendAfter = true } = {}) {
     const selected = chooseModel(response);
     state.selectedModel = selected;
     renderModelSelect(response.items || [], selected);
-    if (selected) localStorage.setItem(STORAGE_MODEL_KEY, selected);
-    if (loadTrendAfter && selected) await loadTrend(selected);
+    persistTrendSelection(selected);
+    if (loadTrendAfter && selected !== null) await loadTrend(selected);
     if (!selected) {
       window.DashboardCharts.destroyTrend();
       trendEmpty.classList.remove('hidden');
@@ -662,12 +681,14 @@ function mergeTrendResponses(responses) {
   });
 }
 
-async function getTrendResponse(model, signal) {
-  if (model !== ALL_MODELS_VALUE) {
+async function getTrendResponse(selection, signal) {
+  const models = (state.modelResponse?.items || []).map(item => item.model).filter(Boolean);
+  const requestedModels = TrendSelection.requestModelsForSelection(selection, models);
+  if (!TrendSelection.isAllModels(selection)) {
+    const model = requestedModels[0];
     return getJSON(`/api/analytics/token-trend?model=${encodeURIComponent(model)}`, { signal });
   }
-  const models = (state.modelResponse?.items || []).map(item => item.model).filter(Boolean);
-  const results = await Promise.allSettled(models.map(name =>
+  const results = await Promise.allSettled(requestedModels.map(name =>
     getJSON(`/api/analytics/token-trend?model=${encodeURIComponent(name)}`, { signal })
   ));
   const responses = results.filter(result => result.status === 'fulfilled').map(result => result.value);
@@ -683,8 +704,8 @@ async function getTrendResponse(model, signal) {
   };
 }
 
-async function loadTrend(model, { silent = false } = {}) {
-  if (!model) return;
+async function loadTrend(selection, { silent = false } = {}) {
+  if (selection === null) return;
   if (silent && state.trendInFlight) return;
   if (state.trendController) state.trendController.abort();
   const controller = new AbortController();
@@ -694,11 +715,11 @@ async function loadTrend(model, { silent = false } = {}) {
   let updated = false;
   if (!silent) beginTrendSwitch(sequence);
   try {
-    const response = await getTrendResponse(model, controller.signal);
+    const response = await getTrendResponse(selection, controller.signal);
     if (sequence !== state.trendSequence) return;
     trendRange.textContent = fmtRange(response.range);
     const warning = response.partial
-      ? (model === ALL_MODELS_VALUE ? '部分模型或站点趋势加载失败，已显示可用数据。' : providerWarning(response))
+      ? (TrendSelection.isAllModels(selection) ? '部分模型或站点趋势加载失败，已显示可用数据。' : providerWarning(response))
       : '';
     setModuleMessage(trendError, warning, warning ? 'warning' : 'error');
     const rendered = window.DashboardCharts.renderTokenTrend(trendCanvas, response.items || []);
@@ -728,10 +749,10 @@ modeCostBtn.addEventListener('click', () => {
 });
 
 modelSelect.addEventListener('change', () => {
-  const model = modelSelect.value;
-  state.selectedModel = model;
-  if (model) localStorage.setItem(STORAGE_MODEL_KEY, model);
-  loadTrend(model);
+  const selection = TrendSelection.decodeOptionValue(modelSelect.value);
+  state.selectedModel = selection;
+  persistTrendSelection(selection);
+  loadTrend(selection);
 });
 
 // Refresh button state helper
