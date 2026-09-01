@@ -76,7 +76,7 @@ function providerBrandClass(item) {
   return 'brand-default';
 }
 
-function animateCountUp(element, targetVal, { formatter = val => String(Math.round(val)), duration = 380, fallback = '—', animate = false } = {}) {
+function animateCountUp(element, targetVal, { formatter = val => String(Math.round(val)), duration = 600, fallback = '—', animate = false } = {}) {
   if (!element) return;
   if (!isFiniteNumber(targetVal)) {
     if (element._currentAnimation) cancelAnimationFrame(element._currentAnimation);
@@ -99,7 +99,7 @@ function animateCountUp(element, targetVal, { formatter = val => String(Math.rou
 
   function step(now) {
     const elapsed = now - startTime;
-    const progress = Math.min(1, elapsed / duration);
+    const progress = Math.min(1, Math.max(0, elapsed / duration));
     const ease = 1 - Math.pow(1 - progress, 3);
     const current = start + (end - start) * ease;
     element.textContent = formatter(current);
@@ -626,15 +626,16 @@ usageModelFilter.addEventListener('change', () => {
 });
 
 // Analytics: Model Distribution & Breakdown
-function formatCostGroups(costs, key) {
+function formatCostGroups(costs, key, { rowIndex = null } = {}) {
   if (!Array.isArray(costs) || !costs.length) return '—';
-  return costs.map(cost => {
+  return costs.map((cost, costIndex) => {
     const value = cost?.[key];
     const labels = Array.isArray(cost.labels) ? cost.labels : [];
     const label = labels[0] || (String(cost.group || '').toUpperCase() === 'CNY' ? '' : '');
     const text = fmtCurrency(value, label, 5);
     const showGroup = String(cost.group || '').toUpperCase() !== 'CNY' && Boolean(cost.group);
-    return `<span class="cost-line">${showGroup ? `<small>${esc(cost.group)}</small>` : ''}${esc(text)}</span>`;
+    const valueAttr = rowIndex !== null ? ` data-model-cost="${rowIndex}-${costIndex}"` : '';
+    return `<span class="cost-line">${showGroup ? `<small>${esc(cost.group)}</small>` : ''}<span${valueAttr}>${esc(text)}</span></span>`;
   }).join('');
 }
 
@@ -674,17 +675,37 @@ function renderModelTable(items, { animate = false } = {}) {
   if (!sortedItems.length) {
     modelBody.innerHTML = '<tr><td colspan="4" class="muted">暂无模型用量数据。</td></tr>';
   } else {
-    modelBody.innerHTML = sortedItems.map(item => `<tr>
+    modelBody.innerHTML = sortedItems.map((item, rowIndex) => `<tr>
       <td class="model"><span class="${modelFamilyClass(item.model)}">${esc(item.model)}</span></td>
-      <td class="tabular-nums">${fmtNum(item.requests)}</td>
-      <td class="tabular-nums">${fmtCompact(item.total_tokens)}</td>
-      <td>${formatCostGroups(item.costs, 'actual')}</td>
+      <td class="tabular-nums" data-model-requests="${rowIndex}">${fmtNum(item.requests)}</td>
+      <td class="tabular-nums" data-model-tokens="${rowIndex}">${fmtCompact(item.total_tokens)}</td>
+      <td>${formatCostGroups(item.costs, 'actual', { rowIndex })}</td>
     </tr>`).join('');
   }
-  if (animate) animateModelTable();
+  if (animate) {
+    sortedItems.forEach((item, rowIndex) => {
+      animateCountUp(modelBody.querySelector(`[data-model-requests="${rowIndex}"]`), item.requests, {
+        formatter: value => fmtNum(Math.round(value)),
+        animate: true
+      });
+      animateCountUp(modelBody.querySelector(`[data-model-tokens="${rowIndex}"]`), item.total_tokens, {
+        formatter: value => fmtCompact(Math.round(value)),
+        animate: true
+      });
+      (item.costs || []).forEach((cost, costIndex) => {
+        const labels = Array.isArray(cost.labels) ? cost.labels : [];
+        const label = labels[0] || (String(cost.group || '').toUpperCase() === 'CNY' ? '' : '');
+        animateCountUp(modelBody.querySelector(`[data-model-cost="${rowIndex}-${costIndex}"]`), cost.actual, {
+          formatter: value => fmtCurrency(value, label, 5),
+          animate: true
+        });
+      });
+    });
+    animateModelTable();
+  }
 }
 
-function updateModelCenterStat(rendered) {
+function updateModelCenterStat(rendered, { animate = false } = {}) {
   if (!modelCenterStat || !modelCenterValue) return;
   if (!rendered || !state.modelResponse) {
     modelCenterStat.classList.add('hidden');
@@ -696,12 +717,23 @@ function updateModelCenterStat(rendered) {
     return;
   }
 
+  const modeChanged = modelCenterValue.dataset.countupMode !== state.modelMode;
+  if (modeChanged) {
+    if (modelCenterValue._currentAnimation) cancelAnimationFrame(modelCenterValue._currentAnimation);
+    modelCenterValue._currentAnimation = null;
+    modelCenterValue._currentVal = null;
+    modelCenterValue.dataset.countupMode = state.modelMode;
+  }
+
   if (state.modelMode === 'token') {
     const totalTokens = items.reduce((sum, item) => {
       const val = Number(item.total_tokens);
       return isFiniteNumber(val) ? sum + val : sum;
     }, 0);
-    modelCenterValue.textContent = fmtCompact(totalTokens);
+    animateCountUp(modelCenterValue, totalTokens, {
+      formatter: value => fmtCompact(Math.round(value)),
+      animate
+    });
     if (modelCenterUnit) modelCenterUnit.textContent = 'Tokens';
     modelCenterStat.classList.remove('hidden');
   } else if (state.modelMode === 'cost') {
@@ -731,32 +763,35 @@ function updateModelCenterStat(rendered) {
       if (!complete) break;
     }
     if (complete) {
-      modelCenterValue.textContent = fmtMoney(totalCost, label);
+      animateCountUp(modelCenterValue, totalCost, {
+        formatter: value => fmtMoney(value, label),
+        animate
+      });
       if (modelCenterUnit) modelCenterUnit.textContent = '实际消费';
       modelCenterStat.classList.remove('hidden');
     } else {
-      modelCenterValue.textContent = '—';
+      animateCountUp(modelCenterValue, null, { fallback: '—', animate: false });
       if (modelCenterUnit) modelCenterUnit.textContent = '实际消费';
       modelCenterStat.classList.remove('hidden');
     }
   }
 }
 
-function renderModelChart() {
+function renderModelChart({ animate = false } = {}) {
   const response = state.modelResponse;
   if (!response) {
-    updateModelCenterStat(false);
+    updateModelCenterStat(false, { animate: false });
     return;
   }
   const rendered = window.DashboardCharts.renderModelDistribution(modelCanvas, sortModelItems(response.items || []), state.modelMode);
   modelEmpty.classList.toggle('hidden', rendered);
-  updateModelCenterStat(rendered);
+  updateModelCenterStat(rendered, { animate });
 }
 
 function renderModelViews({ animate = false } = {}) {
   const items = state.modelResponse?.items || [];
   renderModelTable(items, { animate });
-  renderModelChart();
+  renderModelChart({ animate });
 }
 
 function updateModelModeControls() {
