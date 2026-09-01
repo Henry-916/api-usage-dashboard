@@ -228,9 +228,9 @@ function renderLatencyCell(firstTokenMs, durationMs) {
   let ttftColorClass = 'usage-latency-ttft-neutral';
   if (isFiniteNumber(firstTokenMs)) {
     const ms = Number(firstTokenMs);
-    if (ms < 1000) {
+    if (ms < 3000) {
       ttftColorClass = 'usage-latency-ttft-good';
-    } else if (ms <= 3000) {
+    } else if (ms <= 10000) {
       ttftColorClass = 'usage-latency-ttft-warn';
     } else {
       ttftColorClass = 'usage-latency-ttft-bad';
