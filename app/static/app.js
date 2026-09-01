@@ -710,10 +710,23 @@ function animateModelTable() {
   }, 420);
 }
 
+function dashboardCharts() {
+  const charts = window.DashboardCharts;
+  return charts && typeof charts === 'object' ? charts : null;
+}
+
+function modelTableColors(items) {
+  try {
+    const colors = dashboardCharts()?.modelColors?.(items, state.modelMode);
+    return colors instanceof Map ? colors : new Map();
+  } catch {
+    return new Map();
+  }
+}
+
 function renderModelTable(items, { animate = false } = {}) {
   const sortedItems = sortModelItems(items);
-  // Same colour the model gets in the doughnut, so the two read as one view.
-  const colors = window.DashboardCharts.modelColors(sortedItems, state.modelMode);
+  const colors = modelTableColors(sortedItems);
   if (!sortedItems.length) {
     modelBody.innerHTML = '<tr><td colspan="4" class="muted">暂无模型用量数据。</td></tr>';
   } else {
@@ -834,24 +847,35 @@ function highlightModelRow(model) {
 
 function renderModelChart({ animate = false } = {}) {
   const response = state.modelResponse;
-  if (!response) {
+  const charts = dashboardCharts();
+  if (!response || !charts?.renderModelDistribution) {
     updateModelCenterStat(false, { animate: false });
+    if (response) modelEmpty.classList.remove('hidden');
     return;
   }
-  const rendered = window.DashboardCharts.renderModelDistribution(
-    modelCanvas,
-    sortModelItems(response.items || []),
-    state.modelMode,
-    { onHoverModel: highlightModelRow }
-  );
-  modelEmpty.classList.toggle('hidden', rendered);
-  updateModelCenterStat(rendered, { animate });
+  try {
+    const rendered = charts.renderModelDistribution(
+      modelCanvas,
+      sortModelItems(response.items || []),
+      state.modelMode,
+      { onHoverModel: highlightModelRow }
+    );
+    modelEmpty.classList.toggle('hidden', rendered);
+    updateModelCenterStat(rendered, { animate });
+  } catch {
+    updateModelCenterStat(false, { animate: false });
+    modelEmpty.classList.remove('hidden');
+  }
 }
 
 function renderModelViews({ animate = false } = {}) {
   const items = state.modelResponse?.items || [];
-  renderModelTable(items, { animate });
-  renderModelChart({ animate });
+  try {
+    renderModelTable(items, { animate });
+  } catch {}
+  try {
+    renderModelChart({ animate });
+  } catch {}
 }
 
 function updateModelModeControls() {
@@ -912,7 +936,7 @@ async function loadModels({ loadTrendAfter = true } = {}) {
     persistTrendSelection(selected);
     if (loadTrendAfter && selected !== null) await loadTrend(selected);
     if (!selected) {
-      window.DashboardCharts.destroyTrend();
+      dashboardCharts()?.destroyTrend?.();
       trendEmpty.classList.remove('hidden');
       trendRange.textContent = '';
     }
@@ -1016,7 +1040,12 @@ async function loadTrend(selection, { silent = false } = {}) {
       ? (TrendSelection.isAllModels(selection) ? '部分模型或站点趋势加载失败，已显示可用数据。' : providerWarning(response))
       : '';
     setModuleMessage(trendError, warning, warning ? 'warning' : 'error');
-    const rendered = window.DashboardCharts.renderTokenTrend(trendCanvas, response.items || []);
+    let rendered = false;
+    try {
+      rendered = dashboardCharts()?.renderTokenTrend?.(trendCanvas, response.items || []) ?? false;
+    } catch {
+      rendered = false;
+    }
     trendEmpty.classList.toggle('hidden', rendered);
     updated = true;
   } catch (error) {
