@@ -104,15 +104,32 @@ def write_staging(tmp: Path) -> tuple[int, int]:
     return len(chart), len(seen)
 
 
+def remove_dir(path: Path) -> bool:
+    """Best-effort rmtree: a locked leftover must not abort an otherwise fine publish."""
+    if not path.exists():
+        return True
+    try:
+        shutil.rmtree(path)
+        return True
+    except OSError as exc:
+        print(f"warning: could not remove {path}: {exc}")
+        return False
+
+
 def replace_dir(src: Path, dest: Path) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     staging = dest.with_name(dest.name + ".new")
     backup = dest.with_name(dest.name + ".old")
-    if staging.exists():
-        shutil.rmtree(staging)
+    if not remove_dir(staging):
+        raise RuntimeError(f"staging directory {staging} is in use")
     shutil.copytree(src, staging)
-    if backup.exists():
-        shutil.rmtree(backup)
+    if not remove_dir(backup):
+        # A stale backup we cannot delete would also block dest.replace(backup),
+        # so move this run's backup aside instead of failing the publish.
+        index = 1
+        while backup.exists():
+            backup = dest.with_name(f"{dest.name}.old{index}")
+            index += 1
     replaced = dest.exists()
     if replaced:
         dest.replace(backup)
@@ -122,8 +139,9 @@ def replace_dir(src: Path, dest: Path) -> None:
         if replaced and backup.exists() and not dest.exists():
             backup.replace(dest)
         raise
-    if backup.exists():
-        shutil.rmtree(backup)
+    # The swap already succeeded; a locked file in the backup (Windows dev server
+    # still serving the old bundle) must not fail the publish.
+    remove_dir(backup)
 
 
 def publish(tmp: Path) -> None:

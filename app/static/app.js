@@ -862,20 +862,47 @@ function renderModelChart({ animate = false } = {}) {
     );
     modelEmpty.classList.toggle('hidden', rendered);
     updateModelCenterStat(rendered, { animate });
-  } catch {
+  } catch (error) {
     updateModelCenterStat(false, { animate: false });
     modelEmpty.classList.remove('hidden');
+    // The empty state alone hides the cause; let the caller report it.
+    throw error;
   }
 }
 
+// Returns the first render error (if any) so callers can surface it instead of
+// leaving a stale table behind a "success" state.
 function renderModelViews({ animate = false } = {}) {
   const items = state.modelResponse?.items || [];
+  let failure = null;
   try {
     renderModelTable(items, { animate });
-  } catch {}
+  } catch (error) {
+    console.error('renderModelTable failed', error);
+    failure = failure || error;
+  }
   try {
     renderModelChart({ animate });
-  } catch {}
+  } catch (error) {
+    console.error('renderModelChart failed', error);
+    failure = failure || error;
+  }
+  return failure;
+}
+
+// A render failure replaces the provider warning; a later success restores it.
+function applyModelRenderResult(failure) {
+  if (failure) {
+    setModuleMessage(modelError, `模型分布渲染失败：${failure.message}`);
+    return;
+  }
+  const response = state.modelResponse;
+  const warning = response?.partial ? providerWarning(response) : '';
+  setModuleMessage(modelError, warning, warning ? 'warning' : 'error');
+}
+
+function refreshModelViews({ animate = false } = {}) {
+  applyModelRenderResult(renderModelViews({ animate }));
 }
 
 function updateModelModeControls() {
@@ -927,9 +954,7 @@ async function loadModels({ loadTrendAfter = true } = {}) {
     state.modelResponse = response;
     modelRange.textContent = fmtRange(response.range);
     updateModelModeControls();
-    renderModelViews();
-    const warning = response.partial ? providerWarning(response) : '';
-    setModuleMessage(modelError, warning, warning ? 'warning' : 'error');
+    applyModelRenderResult(renderModelViews());
     const selected = chooseModel(response);
     state.selectedModel = selected;
     renderModelSelect(response.items || [], selected);
@@ -1043,8 +1068,9 @@ async function loadTrend(selection, { silent = false } = {}) {
     let rendered = false;
     try {
       rendered = dashboardCharts()?.renderTokenTrend?.(trendCanvas, response.items || []) ?? false;
-    } catch {
-      rendered = false;
+    } catch (renderError) {
+      console.error('renderTokenTrend failed', renderError);
+      setModuleMessage(trendError, `Token 趋势渲染失败：${renderError.message}`);
     }
     trendEmpty.classList.toggle('hidden', rendered);
     updated = true;
@@ -1061,14 +1087,14 @@ modeTokenBtn.addEventListener('click', () => {
   if (state.modelMode === 'token') return;
   state.modelMode = 'token';
   updateModelModeControls();
-  renderModelViews({ animate: true });
+  refreshModelViews({ animate: true });
 });
 
 modeCostBtn.addEventListener('click', () => {
   if (modeCostBtn.disabled || state.modelMode === 'cost') return;
   state.modelMode = 'cost';
   updateModelModeControls();
-  renderModelViews({ animate: true });
+  refreshModelViews({ animate: true });
 });
 
 modelSelect.addEventListener('change', () => {
