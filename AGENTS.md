@@ -1,18 +1,6 @@
 # AGENTS.md
 
-Local FastAPI dashboard for UU API, 云渡, and MyTokk. Python `>=3.11`, static frontend in `app/static/`, tests in `tests/`. User-facing setup lives in `README.md`; if it conflicts with code, trust `app.config`, routes, and tests.
-
-## Start Here
-
-- `app.main:app` is the ASGI entry. It serves `app/static/index.html`, mounts `/static`, starts browser auth, runs an initial snapshot refresh, then the background collector.
-- `app.config` loads `.env` at import time and validates `TIMEZONE`. Collector interval defaults to 600s and is clamped to ≥60s. `DEFAULT_TREND_MODEL` is the first recommendation fallback.
-- `app.models` holds shared dataclasses (`AccountSnapshot`, `UsageRecord`, `ModelUsageStat`, `TokenTrendPoint`).
-- `app.provider.UsageProviderClient` owns upstream HTTP, auth headers, envelope unwrapping, and provider-specific parsing. Snapshot fetch failures become `AccountSnapshot.error`, not HTTP 503.
-- `app.service.DashboardService` owns provider concurrency, ordering, partial-failure envelopes, date ranges, and recommended-model selection. Snapshot `refresh()` is serialized by `_refresh_lock`; provider calls run concurrently via `asyncio.gather`.
-- `app.analytics` is pure aggregation and cost-comparability. Do not add HTTP, FastAPI, SQLite, or global provider access there.
-- `app.db` persists account snapshots only (`data/usage.db`). Usage analytics are fetched upstream on demand. `/api/history` reads local snapshot history; `/api/health` exposes collector timestamps/error type only.
-- `app.browser_auth` runs persistent Chromium on a dedicated thread (Proactor on Windows). Required because Windows + `uvicorn --reload` uses SelectorEventLoop, which cannot spawn the Playwright driver.
-- Frontend: `app.js` owns module loading and request lifecycle; `charts.js` owns Chart.js instances/teardown; `trend-selection.js` owns trend “全部模型” encoding/storage.
+Local FastAPI dashboard for UU API, 云渡, and MyTokk. Python is `>=3.11`; the frontend is plain static JavaScript in `app/static/`, and tests live in `tests/`. When README and code disagree, trust `app.config`, route code, and tests.
 
 ## Commands
 
@@ -23,42 +11,42 @@ python -m pip install -e ".[dev]"
 python -m playwright install chromium
 Copy-Item .env.example .env
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8765 --reload
-pytest
-node --test tests/test_trend_selection.js
-python scripts/probe_analytics_contract.py
 ```
 
-- `pytest` uses `httpx.MockTransport` / fakes; it does not hit real providers.
-- The probe is interactive: it opens the three dashboards, waits for Enter, then does read-only GETs against a live local login session. Print status/field types only — never credentials or response bodies.
-- VS Code: `.vscode/launch.json`. Bind only to `127.0.0.1:8765`.
+- `.env` is loaded at import time; `TIMEZONE` must be a valid `zoneinfo` name. Playwright Chromium must be installed before starting the app.
+- Full Python tests: `pytest`; focused tests: `pytest tests/test_service.py -q` or `pytest tests/test_service.py::test_name -q`.
+- Frontend tests/checks: `node --test tests/test_trend_selection.js`, `node --check app/static/app.js app/static/charts.js app/static/trend-selection.js`, and `git diff --check`.
+- `python scripts/probe_analytics_contract.py` is an interactive, read-only probe requiring a local authenticated browser profile; print only statuses, field names, and types.
+- There is no repository-configured lint, typecheck, CI, frontend package manager/build, or lockfile to run or update.
+- The dashboard is at `http://127.0.0.1:8765`; bind locally only. `.vscode/launch.json` has equivalent launch configurations.
 
-## Change Workflow
+## Architecture
 
-- Start with the owning module and its neighboring test (`tests/test_<module>.py`; trend-selection uses `tests/test_trend_selection.js`).
-- After a Python edit, run the narrowest relevant test first, then full `pytest` when shared service/provider behavior changed.
-- For frontend edits: `node --check app/static/app.js app/static/charts.js app/static/trend-selection.js`, `git diff --check`, and `node --test tests/test_trend_selection.js` when `trend-selection.js` changed. Verify `http://127.0.0.1:8765/` when a server is available.
-- Keep the dashboard desktop-only unless the user explicitly changes that. Preserve the current open table sections; do not wrap Recent Usage in a full-width panel.
+- `app.main:app` serves `app/static/index.html`, mounts `/static`, initializes SQLite and browser auth, performs one snapshot refresh, then starts the collector; shutdown cancels the collector and closes clients/auth.
+- `app.config` owns `.env` loading, timezone validation, provider definitions, browser/database paths, and the collector interval (default 600s, minimum 60s). Defaults in `.env.example` use `CNY` cost groups and `￥` labels.
+- `app.provider.UsageProviderClient` owns upstream GETs, auth headers, envelope unwrapping, retries, and provider parsing. Snapshot failures become `AccountSnapshot.error`; analytics failures use partial envelopes or HTTP 503.
+- `app.service.DashboardService` owns provider concurrency/order, refresh locking, analytics ranges, aggregation envelopes, and recommended-model selection.
+- Keep `app.analytics` pure aggregation/cost-comparability logic; do not add HTTP, FastAPI, SQLite, or global provider access there. `app.db` stores account snapshots only; usage/trends are fetched upstream on demand.
+- Frontend ownership: `app.js` handles module loading/request lifecycle, `charts.js` owns Chart.js instances/teardown, and `trend-selection.js` owns trend selection/storage/fan-out.
 
-## Analytics contracts
+## Runtime And Security
 
-- Model list: `/usage/dashboard/models` with `model_source=requested`; do not forward the selected model. Range is **today** (`build_analytics_range(days=0)`).
-- Token trend: `/usage/dashboard/snapshot-v2` with a concrete `model`, `granularity=hour`, `include_trend=true`, `include_model_stats=false`, `include_group_stats=false`. Range is **yesterday → today**. Do not describe the displayed range as a rolling “last 24 hours”.
-- `/api/usage` route default is `limit=40`; the UI requests `?limit=50`. Each provider is asked for page 1 (`page_size` capped at 100); `DashboardService` merges/sorts then applies `limit`. Recent Usage pagination and its model filter are client-side on that returned set — not full-history or server-side model pagination.
-- At least one successful provider → HTTP 200 with `partial`; all providers failing → 503. Empty success (`items=[]`, `partial=false`) is valid when providers succeed with no rows.
-- Token/request counts may be summed across providers. Costs may only be summed inside the same explicit `cost_group`; missing costs stay `null` (never 0). Cache hit rate is computed after aggregation: `cache_read / (input + cache_read + cache_creation) * 100`. Output tokens are not in the denominator.
-- Default config migrates all three provider cost groups to `CNY` and currency labels to `￥` (`app.config`). README still documents the old per-provider groups; trust `app.config` / `.env.example`. Only combine costs when the configured units are genuinely comparable.
-- Model actual-cost component breakdowns are scanned from `/usage` with a 5-page cap; truncated scans leave those component costs `null`.
+- On Windows, Playwright runs on a dedicated thread with a `ProactorEventLoop` because `uvicorn --reload` uses a selector loop that cannot spawn the Playwright driver.
+- `BROWSER_AUTO_OPEN=true` opens provider dashboards at startup; `BROWSER_HEADLESS` and `BROWSER_PROFILE_PATH` control browser visibility and persistent state. `data/usage.db` and `data/browser-profile/` are sensitive and gitignored.
+- Credentials stay in process memory. Never put Bearer tokens, passwords, cookies, access tokens, device IDs, or browser-session material in config, SQLite, logs, tests, fixtures, or reports. MyTokk requires `X-Device-ID`.
 
-## Auth and data
+## Analytics Contracts
 
-Never put Bearer tokens, passwords, cookies, device IDs, or browser-session material in `.env`, SQLite, logs, tests, fixtures, or reports. Credentials stay in process memory. `data/` (SQLite + `browser-profile/`) is gitignored and sensitive. Bind to `127.0.0.1` only. MyTokk requires `X-Device-ID`.
+- Model discovery calls `/usage/dashboard/models` with `model_source=requested`, no selected model, and today’s range (`build_analytics_range(days=0)`).
+- Token trends call `/usage/dashboard/snapshot-v2` for a concrete model with hourly granularity, `include_trend=true`, and model/group stats disabled. The displayed range is yesterday through today, not a rolling “last 24 hours”.
+- `/api/usage` defaults to `limit=40`; the UI requests `limit=50`. Each provider gets page 1 with `page_size` capped at 100; the service merges/sorts and applies the final limit. Recent Usage pagination/model filtering is client-side on that returned set.
+- Any successful provider yields HTTP 200 with `partial` when needed; all providers failing yields HTTP 503. A successful empty result is `items=[]`, `partial=false`.
+- Sum token/request counts across providers when appropriate. Sum costs only within the same explicit `cost_group`; missing costs remain `null`, never zero. Cache hit rate is `cache_read / (input + cache_read + cache_creation) * 100`; output tokens are excluded.
+- Actual-cost component scans are capped at five `/usage` pages; truncated scans must leave those component costs `null`.
 
-`BROWSER_AUTO_OPEN=true` opens provider dashboards at startup. Use `BROWSER_HEADLESS` and `BROWSER_PROFILE_PATH` deliberately when debugging; never inspect or print captured credential values.
+## Frontend Pitfalls
 
-## Frontend
-
-Load analytics modules independently (`Promise.allSettled`). Do not restore a single `Promise.all()` that blanks the page on one module failure.
-
-Trend selector includes “全部模型”: that is a **client-side fan-out** of per-model `/api/analytics/token-trend` requests (`trend-selection.js`), not an upstream all-models query. Changing the selector requests trend only. Abort stale trend requests before applying a newer selection. The 60s poll must not poll models; it refreshes the current trend selection. Silent polls must not abort or interrupt an in-flight user-initiated trend request.
-
-If a newly added frontend control is missing while the source contains it, check the served HTML, script URL (`app.js` / `charts.js` / `trend-selection.js`), and browser cache before changing data logic.
+- Load analytics modules independently with `Promise.allSettled`; one module failure must not blank the page.
+- “全部模型” is a client-side fan-out of per-model `/api/analytics/token-trend` requests, not an upstream all-model query. Changing the selector requests trends only; abort stale user trend requests before applying newer results.
+- The 60-second poll refreshes the current trend selection and must not poll models or interrupt an in-flight user-initiated trend request.
+- If a source control is missing in the browser, check served HTML, script URLs, and browser cache before changing data logic. Keep the dashboard desktop-only and preserve the current open table sections; Recent Usage must not become a full-width panel.
