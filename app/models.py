@@ -91,10 +91,10 @@ class ModelUsageStat:
     standard_cost: float | None
     cost_group: str
     currency_label: str
-    input_tokens: int = 0
-    output_tokens: int = 0
-    cache_creation_tokens: int = 0
-    cache_read_tokens: int = 0
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cache_creation_tokens: int | None = None
+    cache_read_tokens: int | None = None
     input_actual_cost: float | None = None
     output_actual_cost: float | None = None
     cache_creation_actual_cost: float | None = None

@@ -60,6 +60,24 @@ async def test_models_contract_excludes_model_and_sets_requested_source():
 
 
 @pytest.mark.asyncio
+async def test_model_breakdown_scan_is_capped_and_truncated_costs_stay_unknown():
+    auth=FakeCredentialSource("Bearer secret")
+    usage_calls=0
+    def handler(request:httpx.Request)->httpx.Response:
+        nonlocal usage_calls
+        if request.url.path.endswith("/usage/dashboard/models"):
+            return httpx.Response(200,json={"data":{"models":[{"model":"gpt-test","requests":600,"total_tokens":6000,"actual_cost":6,"cost":12}]}})
+        if request.url.path.endswith("/usage"):
+            usage_calls += 1
+            items=[{"requested_model":"gpt-test","input_cost":1,"output_cost":1,"cache_creation_cost":0,"cache_read_cost":0,"total_cost":2,"actual_cost":1} for _ in range(100)]
+            return httpx.Response(200,json={"data":{"items":items,"total":600,"pages":6}})
+        return httpx.Response(404)
+    client=UsageProviderClient(config(),auth,transport=httpx.MockTransport(handler)); rows=await client.get_dashboard_models(start_date="2026-08-26",end_date="2026-08-27"); await client.close()
+    assert usage_calls==5
+    row=rows[0]; assert row.input_actual_cost is None; assert row.output_actual_cost is None; assert row.cache_creation_actual_cost is None; assert row.cache_read_actual_cost is None
+
+
+@pytest.mark.asyncio
 async def test_trend_contract_sets_explicit_model_and_include_flags():
     auth=FakeCredentialSource("Bearer secret")
     def handler(request:httpx.Request)->httpx.Response:

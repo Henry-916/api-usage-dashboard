@@ -176,6 +176,7 @@ class UsageProviderClient:
         complete: dict[str, dict[str, bool]] = {}
         page = 1
         page_size = 100
+        max_pages = 5
         while True:
             params: dict[str, Any] = {
                 "page": page, "page_size": page_size, "sort_by": "created_at", "sort_order": "desc",
@@ -212,8 +213,11 @@ class UsageProviderClient:
                         model_sums[target] += component_cost * ratio
             pages = _integer(payload.get("pages"))
             total = _integer(payload.get("total"))
-            if (pages is not None and page >= pages) or (total is not None and page * page_size >= total) or len(items) < page_size:
+            exhausted = (pages is not None and page >= pages) or (total is not None and page * page_size >= total) or len(items) < page_size
+            if exhausted:
                 break
+            if page >= max_pages:
+                return {}
             page += 1
         return {
             model: {key: values[key] if complete[model][key] else None for key in component_fields}
@@ -236,13 +240,19 @@ class UsageProviderClient:
             model = str(item.get("model") or "").strip()
             if not model:
                 continue
+            input_tokens = _integer(item.get("input_tokens"))
+            output_tokens = _integer(item.get("output_tokens"))
+            cache_creation_tokens = _integer(item.get("cache_creation_tokens"))
+            cache_read_tokens = _integer(item.get("cache_read_tokens"))
             result.append(ModelUsageStat(
                 provider=self.config.slug, provider_name=self.config.name, model=model,
                 requests=max(0, _integer(item.get("requests")) or 0), total_tokens=max(0, _integer(item.get("total_tokens")) or 0),
                 actual_cost=_number(item.get("actual_cost")), standard_cost=_number(item.get("cost")),
                 cost_group=self.config.cost_group, currency_label=self.config.currency_label,
-                input_tokens=max(0, _integer(item.get("input_tokens")) or 0), output_tokens=max(0, _integer(item.get("output_tokens")) or 0),
-                cache_creation_tokens=max(0, _integer(item.get("cache_creation_tokens")) or 0), cache_read_tokens=max(0, _integer(item.get("cache_read_tokens")) or 0),
+                input_tokens=max(0, input_tokens) if input_tokens is not None else None,
+                output_tokens=max(0, output_tokens) if output_tokens is not None else None,
+                cache_creation_tokens=max(0, cache_creation_tokens) if cache_creation_tokens is not None else None,
+                cache_read_tokens=max(0, cache_read_tokens) if cache_read_tokens is not None else None,
             ))
         if not result:
             return result

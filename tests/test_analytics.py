@@ -22,6 +22,15 @@ def test_same_cost_group_with_missing_cost_stays_unknown_not_zero():
     items=merge_model_stats([model_row("a","gpt-x",1,10,1.0,2.0,"USD","USD"),model_row("b","gpt-x",1,20,None,3.0,"USD","USD")]); cost=items[0]["costs"][0]; assert cost["actual"] is None; assert cost["standard"]==5.0; assert cost_capability(items)["comparable"] is False
 
 
+def test_missing_model_token_breakdown_stays_unknown_after_merge():
+    row=model_row("a","gpt-x",1,100,1.0,2.0,"USD","USD")
+    row.input_tokens=None; row.output_tokens=None; row.cache_creation_tokens=None; row.cache_read_tokens=None
+    item=merge_model_stats([row])[0]
+    assert item["total_tokens"]==100
+    assert item["input_tokens"] is None; assert item["output_tokens"] is None
+    assert item["cache_creation_tokens"] is None; assert item["cache_read_tokens"] is None
+
+
 def test_merge_trend_recalculates_cache_hit_after_token_sum_and_sorts_buckets():
     items=merge_trend_buckets([trend_row("a","2026-08-27 02:00",100,5,100,0,1.0,2.0,"USD"),trend_row("a","2026-08-27 01:00",100,5,0,0,1.0,2.0,"USD"),trend_row("b","2026-08-27 01:00",0,5,100,0,2.0,3.0,"USD")]); assert [item["date"] for item in items]==["2026-08-27 01:00","2026-08-27 02:00"]; first=items[0]; assert first["input_tokens"]==100; assert first["cache_read_tokens"]==100; assert first["cache_hit_rate"]==50.0; assert first["costs"][0]["actual"]==3.0
 

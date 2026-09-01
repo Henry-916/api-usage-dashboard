@@ -49,6 +49,13 @@ def _nullable_sum(rows: Iterable[ModelUsageStat], field: str) -> float | None:
     return sum(float(value) for value in values)
 
 
+def _nullable_int_sum(rows: Iterable[ModelUsageStat], field: str) -> int | None:
+    values = [getattr(row, field) for row in rows]
+    if any(value is None for value in values):
+        return None
+    return sum(int(value) for value in values)
+
+
 def _cost_groups_for_model(rows: Iterable[ModelUsageStat]) -> list[dict]:
     by_group: dict[str, list[ModelUsageStat]] = defaultdict(list)
     for row in rows:
@@ -90,10 +97,10 @@ def merge_model_stats(rows: Iterable[ModelUsageStat]) -> list[dict]:
             "model": model,
             "requests": sum(row.requests for row in group_rows),
             "total_tokens": sum(row.total_tokens for row in group_rows),
-            "input_tokens": sum(row.input_tokens for row in group_rows),
-            "output_tokens": sum(row.output_tokens for row in group_rows),
-            "cache_creation_tokens": sum(row.cache_creation_tokens for row in group_rows),
-            "cache_read_tokens": sum(row.cache_read_tokens for row in group_rows),
+            "input_tokens": _nullable_int_sum(group_rows, "input_tokens"),
+            "output_tokens": _nullable_int_sum(group_rows, "output_tokens"),
+            "cache_creation_tokens": _nullable_int_sum(group_rows, "cache_creation_tokens"),
+            "cache_read_tokens": _nullable_int_sum(group_rows, "cache_read_tokens"),
             "costs": _cost_groups_for_model(group_rows),
         })
     result.sort(key=lambda item: (-item["total_tokens"], item["model"].lower(), item["model"]))

@@ -19,6 +19,7 @@
   ];
 
   const compact = value => {
+    if (value == null || value === '') return '—';
     const number = Number(value);
     if (!Number.isFinite(number)) return '—';
     const abs = Math.abs(number);
@@ -31,6 +32,7 @@
   const isYuanLabel = label => ['credits', '¥', '￥', 'cny'].includes(String(label ?? '').trim().toLowerCase());
 
   const currencyText = (value, label, digits = 5) => {
+    if (value == null || value === '') return '—';
     const number = Number(value);
     if (!Number.isFinite(number)) return '—';
     const amount = number.toFixed(digits);
