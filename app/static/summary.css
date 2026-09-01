@@ -5,9 +5,11 @@
 .summary-card {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(140px, 0.65fr) minmax(0, 2.35fr);
+  /* The heading takes only the width its two lines need; everything left over
+     goes to the metrics, which are what the card is actually for. */
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
   align-items: center;
-  gap: 24px;
+  gap: 28px;
   padding: 24px 26px;
   margin-top: 20px;
   border-radius: var(--radius-lg);

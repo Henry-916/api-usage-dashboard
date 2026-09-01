@@ -2,7 +2,6 @@
 
 // DOM Selectors
 const cards = document.querySelector('#cards');
-const authPanel = document.querySelector('#authPanel');
 const usageBody = document.querySelector('#usageBody');
 const usagePagination = document.querySelector('#usagePagination');
 const usagePaginationSummary = document.querySelector('#usagePaginationSummary');
@@ -48,9 +47,11 @@ const state = {
   modelTableAnimationTimer: null,
   usageItems: [],
   usagePage: 1,
-  usagePageSize: 10,
+  usagePageSize: 15,
   usageSequence: 0,
-  usageModelFilter: ''
+  usageModelFilter: '',
+  providerStatus: new Map(),
+  hoveredModel: null
 };
 
 const STORAGE_MODEL_KEY = 'api-usage-dashboard.selected-trend-model';
@@ -135,16 +136,27 @@ function renderSkeletonCards() {
         <div class="shimmer-placeholder shimmer-metric-block"></div>
         <div class="shimmer-placeholder shimmer-metric-block"></div>
         <div class="shimmer-placeholder shimmer-metric-block"></div>
-        <div class="shimmer-placeholder shimmer-metric-block"></div>
+      </div>
+      <div class="card-auth">
+        <span class="shimmer-placeholder shimmer-card-sublabel"></span>
       </div>
     </article>
   `).join('');
 }
 
-const fmtCurrency = (value, label, digits = 4) => {
+// Every money value on the page uses the same symbol and the same number of
+// decimals, so figures stay comparable across panels.
+const CURRENCY_SYMBOL = '¥';
+const MONEY_DIGITS = 4;
+
+const fmtCurrency = (value, label, digits = MONEY_DIGITS) => {
   if (!isFiniteNumber(value)) return '—';
-  const amount = Number(value).toFixed(digits);
-  return isYuanLabel(label) ? `${amount}` : `${amount} ${label || ''}`.trim();
+  const number = Number(value);
+  const amount = number.toFixed(digits);
+  const withUnit = text => isYuanLabel(label) ? `${CURRENCY_SYMBOL}${text}` : `${text} ${label || ''}`.trim();
+  // A tiny per-call cost must not collapse into a flat 0.0000.
+  if (number > 0 && Number(amount) === 0) return `<${withUnit(Math.pow(10, -digits).toFixed(digits))}`;
+  return withUnit(amount);
 };
 
 const fmtNum = value => isFiniteNumber(value) ? new Intl.NumberFormat('zh-CN').format(Number(value)) : '—';
@@ -159,12 +171,20 @@ const fmtCompact = value => {
   return new Intl.NumberFormat('zh-CN').format(n);
 };
 
-const fmtMoney = (value, label) => fmtCurrency(value, label, 4);
+const fmtMoney = (value, label) => fmtCurrency(value, label, MONEY_DIGITS);
+
+// One date/time shape across the page: YYYY-MM-DD HH:mm:ss, matching fmtRange.
+const pad2 = value => String(value).padStart(2, '0');
+
+const fmtClock = date => `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+
+const fmtDateTime = date =>
+  `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${fmtClock(date)}`;
 
 const fmtTime = value => {
   if (!value) return '—';
   const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString('zh-CN', { hour12: false });
+  return Number.isNaN(d.getTime()) ? String(value) : fmtDateTime(d);
 };
 
 const esc = value => String(value ?? '—').replace(/[&<>"']/g, ch => ({
@@ -304,45 +324,61 @@ async function getJSON(url, options = {}) {
   return data;
 }
 
-// Render Auth Panel
-function renderAuth(items) {
-  authPanel.innerHTML = items.map(item => {
-    const ready = item.authenticated && (!item.requires_device_id || item.device_id_captured);
-    const detail = ready
-      ? `已就绪${item.captured_at ? ` · ${esc(fmtTime(item.captured_at))}` : ''}`
-      : item.authenticated ? '已捕获 Bearer，但缺少设备标识' : '需在本地浏览器登录';
-    return `<article class="auth-row">
-      <div class="auth-copy">
-        <span class="status ${ready ? '' : 'bad'}"></span>
-        <div>
-          <strong>${esc(item.name)}</strong>
-          <span>${detail}</span>
-        </div>
-      </div>
-      <button class="secondary login-btn" data-provider="${esc(item.slug)}">${ready ? '打开后台' : '登录'}</button>
-    </article>`;
-  }).join('');
-
-  document.querySelectorAll('.login-btn').forEach(button => button.addEventListener('click', async () => {
-    button.disabled = true;
-    try {
-      await getJSON(`/api/auth/open/${encodeURIComponent(button.dataset.provider)}`, { method: 'POST' });
-      notice.textContent = '浏览器已切到对应站点。完成登录后，网页会自动捕获新的登录态；再点“刷新数据”即可。';
-      notice.classList.remove('hidden');
-      setTimeout(loadProviderStatus, 2500);
-    } catch (error) {
-      notice.textContent = `打开登录页失败：${error.message}`;
-      notice.classList.remove('hidden');
-    } finally {
-      button.disabled = false;
-    }
-  }));
+// Auth State (folded into the provider cards)
+// The cards own this DOM, so the status poll only patches each card footer in
+// place; re-rendering here would restart the card count-up animations.
+function authDetail(status) {
+  if (!status) return { ready: false, text: '登录状态未知', action: '打开后台' };
+  const ready = status.authenticated && (!status.requires_device_id || status.device_id_captured);
+  if (ready) {
+    return {
+      ready: true,
+      text: `已就绪${status.captured_at ? ` · ${fmtTime(status.captured_at)}` : ''}`,
+      action: '打开后台'
+    };
+  }
+  return {
+    ready: false,
+    text: status.authenticated ? '已捕获 Bearer，但缺少设备标识' : '需在本地浏览器登录',
+    action: '登录'
+  };
 }
+
+function applyAuthState() {
+  cards.querySelectorAll('[data-auth-slug]').forEach(node => {
+    const { ready, text, action } = authDetail(state.providerStatus.get(node.dataset.authSlug));
+    const stateEl = node.querySelector('.card-auth-state');
+    const button = node.querySelector('.login-btn');
+    if (stateEl) {
+      stateEl.textContent = text;
+      stateEl.classList.toggle('is-pending', !ready);
+    }
+    if (button) button.textContent = action;
+  });
+}
+
+cards.addEventListener('click', async event => {
+  const button = event.target.closest('.login-btn');
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  try {
+    await getJSON(`/api/auth/open/${encodeURIComponent(button.dataset.provider)}`, { method: 'POST' });
+    notice.textContent = '浏览器已切到对应站点。完成登录后，网页会自动捕获新的登录态；再点“刷新数据”即可。';
+    notice.classList.remove('hidden');
+    setTimeout(loadProviderStatus, 2500);
+  } catch (error) {
+    notice.textContent = `打开登录页失败：${error.message}`;
+    notice.classList.remove('hidden');
+  } finally {
+    button.disabled = false;
+  }
+});
 
 async function loadProviderStatus() {
   try {
     const providers = await getJSON('/api/providers');
-    renderAuth(providers);
+    state.providerStatus = new Map(providers.map(item => [item.slug, item]));
+    applyAuthState();
     const missing = providers.filter(item => !item.authenticated || (item.requires_device_id && !item.device_id_captured));
     if (missing.length) {
       notice.textContent = `等待登录：${missing.map(item => item.name).join('、')}。点击“登录”，在本地 Chromium 中完成登录即可。`;
@@ -362,6 +398,7 @@ function renderCards(items, { animate = false } = {}) {
     const cost = item.today_actual_cost ?? item.today_cost;
     const hasError = Boolean(item.error);
     const brandClass = providerBrandClass(item);
+    const auth = authDetail(state.providerStatus.get(item.provider));
     return `<article class="card ${brandClass}">
       <div class="card-top">
         <div>
@@ -375,10 +412,13 @@ function renderCards(items, { animate = false } = {}) {
       <div class="metric-grid">
         <div class="metric"><span>今日消费</span><strong data-card-cost="${index}">${fmtMoney(cost, item.currency_label)}</strong></div>
         <div class="metric"><span>今日请求</span><strong data-card-req="${index}">${fmtNum(item.today_requests)}</strong></div>
-        <div class="metric"><span>RPM / TPM</span><strong>${fmtNum(item.rpm)} / ${fmtNum(item.tpm)}</strong></div>
         <div class="metric"><span>今日 Token</span><strong data-card-tok="${index}">${fmtCompact(item.today_tokens)}</strong></div>
       </div>
       ${hasError ? `<div class="error">${esc(item.error)}</div>` : ''}
+      <div class="card-auth" data-auth-slug="${esc(item.provider)}">
+        <span class="card-auth-state${auth.ready ? '' : ' is-pending'}">${esc(auth.text)}</span>
+        <button type="button" class="secondary login-btn" data-provider="${esc(item.provider)}">${esc(auth.action)}</button>
+      </div>
     </article>`;
   }).join('');
 
@@ -554,7 +594,7 @@ function renderUsage(items) {
     const cache = hasCacheRead || hasCacheCreation
       ? Number(item.cache_read_tokens || 0) + Number(item.cache_creation_tokens || 0)
       : null;
-    const cost = fmtCurrency(item.actual_cost, item.currency_label, 5);
+    const cost = fmtCurrency(item.actual_cost, item.currency_label);
 
     return `<tr>
       <td>
@@ -603,7 +643,7 @@ async function loadRecentUsage({ resetPage = false } = {}) {
     renderUsage(items);
     const warning = response?.partial ? providerWarning(response) : '';
     setModuleMessage(usageError, warning, warning ? 'warning' : 'error');
-    updatedAt.textContent = `更新：${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`;
+    updatedAt.textContent = `更新：${fmtClock(new Date())}`;
   } catch (error) {
     if (sequence !== state.usageSequence) return;
     setModuleMessage(usageError, `最近调用加载失败：${error.message}`);
@@ -631,8 +671,8 @@ function formatCostGroups(costs, key, { rowIndex = null } = {}) {
   return costs.map((cost, costIndex) => {
     const value = cost?.[key];
     const labels = Array.isArray(cost.labels) ? cost.labels : [];
-    const label = labels[0] || (String(cost.group || '').toUpperCase() === 'CNY' ? '' : '');
-    const text = fmtCurrency(value, label, 5);
+    const label = labels[0] || (String(cost.group || '').toUpperCase() === 'CNY' ? 'CNY' : '');
+    const text = fmtCurrency(value, label);
     const showGroup = String(cost.group || '').toUpperCase() !== 'CNY' && Boolean(cost.group);
     const valueAttr = rowIndex !== null ? ` data-model-cost="${rowIndex}-${costIndex}"` : '';
     return `<span class="cost-line">${showGroup ? `<small>${esc(cost.group)}</small>` : ''}<span${valueAttr}>${esc(text)}</span></span>`;
@@ -672,16 +712,23 @@ function animateModelTable() {
 
 function renderModelTable(items, { animate = false } = {}) {
   const sortedItems = sortModelItems(items);
+  // Same colour the model gets in the doughnut, so the two read as one view.
+  const colors = window.DashboardCharts.modelColors(sortedItems, state.modelMode);
   if (!sortedItems.length) {
     modelBody.innerHTML = '<tr><td colspan="4" class="muted">暂无模型用量数据。</td></tr>';
   } else {
-    modelBody.innerHTML = sortedItems.map((item, rowIndex) => `<tr>
-      <td class="model"><span class="${modelFamilyClass(item.model)}">${esc(item.model)}</span></td>
+    modelBody.innerHTML = sortedItems.map((item, rowIndex) => {
+      const color = colors.get(String(item.model));
+      const badgeClass = color ? 'model-badge model-swatch' : modelFamilyClass(item.model);
+      return `<tr data-model-name="${esc(item.model)}"${color ? ` style="--swatch: ${esc(color)}"` : ''}>
+      <td class="model"><span class="${badgeClass}">${esc(item.model)}</span></td>
       <td class="tabular-nums" data-model-requests="${rowIndex}">${fmtNum(item.requests)}</td>
       <td class="tabular-nums" data-model-tokens="${rowIndex}">${fmtCompact(item.total_tokens)}</td>
       <td>${formatCostGroups(item.costs, 'actual', { rowIndex })}</td>
-    </tr>`).join('');
+    </tr>`;
+    }).join('');
   }
+  highlightModelRow(state.hoveredModel);
   if (animate) {
     sortedItems.forEach((item, rowIndex) => {
       animateCountUp(modelBody.querySelector(`[data-model-requests="${rowIndex}"]`), item.requests, {
@@ -694,9 +741,9 @@ function renderModelTable(items, { animate = false } = {}) {
       });
       (item.costs || []).forEach((cost, costIndex) => {
         const labels = Array.isArray(cost.labels) ? cost.labels : [];
-        const label = labels[0] || (String(cost.group || '').toUpperCase() === 'CNY' ? '' : '');
+        const label = labels[0] || (String(cost.group || '').toUpperCase() === 'CNY' ? 'CNY' : '');
         animateCountUp(modelBody.querySelector(`[data-model-cost="${rowIndex}-${costIndex}"]`), cost.actual, {
-          formatter: value => fmtCurrency(value, label, 5),
+          formatter: value => fmtCurrency(value, label),
           animate: true
         });
       });
@@ -777,13 +824,26 @@ function updateModelCenterStat(rendered, { animate = false } = {}) {
   }
 }
 
+// Hovering a doughnut slice marks the matching row in the breakdown table.
+function highlightModelRow(model) {
+  state.hoveredModel = model;
+  modelBody.querySelectorAll('tr[data-model-name]').forEach(row => {
+    row.classList.toggle('model-row-active', model !== null && row.dataset.modelName === model);
+  });
+}
+
 function renderModelChart({ animate = false } = {}) {
   const response = state.modelResponse;
   if (!response) {
     updateModelCenterStat(false, { animate: false });
     return;
   }
-  const rendered = window.DashboardCharts.renderModelDistribution(modelCanvas, sortModelItems(response.items || []), state.modelMode);
+  const rendered = window.DashboardCharts.renderModelDistribution(
+    modelCanvas,
+    sortModelItems(response.items || []),
+    state.modelMode,
+    { onHoverModel: highlightModelRow }
+  );
   modelEmpty.classList.toggle('hidden', rendered);
   updateModelCenterStat(rendered, { animate });
 }

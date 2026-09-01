@@ -332,60 +332,6 @@ h2 {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* ==========================================================================
-   Auth Panel (Status Ribbon)
-   ========================================================================== */
-
-.auth-panel {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 14px;
-  margin-top: 18px;
-}
-
-.auth-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--panel-card);
-  backdrop-filter: blur(var(--blur));
-  box-shadow: var(--shadow-card);
-  transition: border-color 0.2s ease, transform 0.2s ease;
-}
-
-.auth-row:hover {
-  border-color: var(--border-light);
-}
-
-.auth-copy {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-
-.auth-copy strong {
-  display: block;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--text);
-}
-
-.auth-copy span {
-  display: block;
-  color: var(--muted);
-  font-size: 11px;
-  margin-top: 3px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 190px;
-}
-
 /* Status Indicator Dot */
 .status {
   position: relative;
@@ -529,7 +475,7 @@ h2 {
 
 .metric-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-top: 18px;
 }
@@ -575,6 +521,38 @@ h2 {
   font-size: 12px;
   margin-top: 12px;
   word-break: break-word;
+}
+
+/* Login state, folded into the card footer (was a separate status ribbon). */
+.card-auth {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 30px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.card-auth-state {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-auth-state.is-pending {
+  color: var(--warn-light);
+}
+
+.card-auth .login-btn {
+  flex: 0 0 auto;
+  padding: 5px 12px;
+  font-size: 11.5px;
 }
 
 /* ==========================================================================
@@ -662,7 +640,9 @@ h2 {
 }
 
 .doughnut-box {
-  height: 290px;
+  /* Tall enough that the slice tooltip (~132px) fits in its fixed slot below
+     the centre readout without covering it. See modelAvoidCentre. */
+  height: 310px;
   display: grid;
   place-items: center;
   position: relative;
@@ -671,6 +651,9 @@ h2 {
 .chart-center-stat {
   position: absolute;
   inset: 0;
+  /* Published by the ringCentreOffset plugin; keeps this on the ring's centre
+     rather than the box's, which the chart's uneven padding moves apart. */
+  transform: translateY(var(--ring-offset-y, 0px));
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -678,7 +661,6 @@ h2 {
   pointer-events: none;
   text-align: center;
   z-index: 2;
-  margin-bottom: 55px;
 }
 
 .chart-center-label {
@@ -789,9 +771,16 @@ h2 {
   min-width: 200px;
   border: 1px solid var(--border-light);
   border-radius: 9px;
-  background: rgba(15, 22, 36, 0.85);
+  /* Drop the native widget so the control matches the segmented buttons.
+     The popup list itself stays native; color-scheme: dark keeps it dark. */
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: rgba(15, 22, 36, 0.85);
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%237e8c9f' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 11px center;
   color: var(--text);
-  padding: 8px 12px;
+  padding: 8px 32px 8px 12px;
   font-family: var(--font-sans);
   font-size: 12px;
   font-weight: 500;
@@ -799,6 +788,11 @@ h2 {
   cursor: pointer;
   backdrop-filter: blur(10px);
   transition: all 0.18s ease;
+}
+
+.model-picker select:hover:not(:disabled), .usage-model-filter select:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.22);
+  background-color: rgba(22, 31, 48, 0.9);
 }
 
 .model-picker select:focus, .usage-model-filter select:focus {
@@ -852,6 +846,18 @@ h2 {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.compact-table tbody tr {
+  transition: background 0.15s ease;
+}
+
+.compact-table tbody tr.model-row-active td {
+  background: rgba(255, 255, 255, 0.055);
+}
+
+.compact-table tbody tr.model-row-active td:first-child {
+  box-shadow: inset 2px 0 0 var(--swatch, var(--accent));
 }
 
 .cost-line {
@@ -956,6 +962,18 @@ h2 {
   text-align: left;
 }
 
+/* Spells out what the icons and the "a / b" split in these columns mean. */
+.usage-table-stage .usage-table th .th-sub {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  opacity: 0.62;
+}
+
 .usage-table-stage .usage-table td {
   padding: 12px 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.04);
@@ -973,12 +991,12 @@ h2 {
 }
 
 .usage-col-site { width: 15%; }
-.usage-col-model { width: 22%; }
+.usage-col-model { width: 19%; }
 .usage-col-reasoning { width: 9%; }
 .usage-col-token { width: 18%; }
 .usage-col-cost { width: 10%; }
 .usage-col-latency { width: 12%; }
-.usage-col-time { width: 14%; }
+.usage-col-time { width: 17%; }
 
 .usage-site {
   font-weight: 700;
@@ -1058,6 +1076,14 @@ h2 {
   background: rgba(255, 255, 255, 0.05);
   border-color: rgba(255, 255, 255, 0.08);
   color: var(--text);
+}
+
+/* Model-mix table only: --swatch is the model's doughnut slice colour, set on
+   the row from the palette charts.js hands back, so badge and slice match. */
+.model-swatch {
+  background: color-mix(in srgb, var(--swatch) 16%, transparent);
+  border-color: color-mix(in srgb, var(--swatch) 42%, transparent);
+  color: color-mix(in srgb, var(--swatch) 62%, #ffffff);
 }
 
 /* Reasoning Effort Badges */

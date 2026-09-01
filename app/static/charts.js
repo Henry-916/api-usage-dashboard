@@ -31,12 +31,18 @@
 
   const isYuanLabel = label => ['credits', '¥', '￥', 'cny'].includes(String(label ?? '').trim().toLowerCase());
 
-  const currencyText = (value, label, digits = 5) => {
+  // Keep in step with fmtCurrency in app.js: same symbol, same decimals.
+  const CURRENCY_SYMBOL = '¥';
+  const MONEY_DIGITS = 4;
+
+  const currencyText = (value, label, digits = MONEY_DIGITS) => {
     if (value == null || value === '') return '—';
     const number = Number(value);
     if (!Number.isFinite(number)) return '—';
     const amount = number.toFixed(digits);
-    return isYuanLabel(label) ? `${amount}` : `${amount} ${label || ''}`.trim();
+    const withUnit = text => isYuanLabel(label) ? `${CURRENCY_SYMBOL}${text}` : `${text} ${label || ''}`.trim();
+    if (number > 0 && Number(amount) === 0) return `<${withUnit(Math.pow(10, -digits).toFixed(digits))}`;
+    return withUnit(amount);
   };
 
   const costText = costs => {
@@ -44,7 +50,7 @@
     const rows = [];
     for (const cost of costs) {
       const labels = Array.isArray(cost.labels) ? cost.labels : [];
-      const label = labels[0] || (String(cost.group || '').toUpperCase() === 'CNY' ? '' : '');
+      const label = labels[0] || (String(cost.group || '').toUpperCase() === 'CNY' ? 'CNY' : '');
       const prefix = String(cost.group || '').toUpperCase() === 'CNY' ? '' : `${cost.group} `;
       if (Number.isFinite(Number(cost.actual))) rows.push(`${prefix}实际消费: ${currencyText(cost.actual, label)}`);
       if (Number.isFinite(Number(cost.standard))) rows.push(`${prefix}标准消费: ${currencyText(cost.standard, label)}`);
@@ -56,18 +62,47 @@
     if (!window.Chart) throw new Error('Chart.js 未加载');
   }
 
+  // Keep the centre readout (TOTAL) legible while a slice is hovered.
+  // The tooltip is wider than the ring's hole, so it cannot sit inside it. It
+  // is docked in one fixed slot just below the centre text instead: the same
+  // place for every slice, so moving between slices swaps the contents without
+  // the panel jumping around. .doughnut-box is sized so that slot fits.
+  const CENTRE_CLEARANCE = 34;
+
+  // The docked tooltip has to fit inside the canvas, below the centre. Padding
+  // the bottom harder than the top lifts the ring — and its centre — enough to
+  // open that slot, so .doughnut-box can stay compact instead of growing a tall
+  // unused band above the ring. It also trims the radius, which is wanted here.
+  const RING_PADDING = { top: 8, right: 30, bottom: 54, left: 30 };
+
+  // The centre readout is HTML centred on .doughnut-box, so the lopsided
+  // padding above would leave it sitting below the ring's real centre. Publish
+  // the offset as a custom property and let the stylesheet shift it back.
+  const ringCentreOffset = {
+    id: 'ringCentreOffset',
+    // afterDraw, not afterLayout: the arc has no resolved centre yet at layout
+    // time, so reading it there yields NaN.
+    afterDraw(chart) {
+      const box = chart.canvas.parentElement;
+      const arc = chart.getDatasetMeta(0)?.data?.[0];
+      if (!box || !arc || !Number.isFinite(arc.y)) return;
+      const offset = `${(arc.y - chart.height / 2).toFixed(2)}px`;
+      if (box.style.getPropertyValue('--ring-offset-y') === offset) return;
+      box.style.setProperty('--ring-offset-y', offset);
+    }
+  };
+
   function ensureModelTooltipPositioner() {
     const positioners = window.Chart?.Tooltip?.positioners;
-    if (!positioners || positioners.modelAvoidCenter) return;
+    if (!positioners || positioners.modelAvoidCentre) return;
 
-    positioners.modelAvoidCenter = function (elements, eventPosition) {
+    positioners.modelAvoidCentre = function (elements) {
       const arc = elements?.[0]?.element;
-      if (!arc) return eventPosition;
+      if (!arc) return false;
 
-      const angle = (arc.startAngle + arc.endAngle) / 2;
       return {
-        x: arc.x + Math.cos(angle) * arc.outerRadius,
-        y: arc.y + arc.innerRadius * 0.5,
+        x: arc.x,
+        y: arc.y + CENTRE_CLEARANCE,
         xAlign: 'center',
         yAlign: 'top'
       };
@@ -89,7 +124,22 @@
     return prefersReducedMotion() ? { duration: 0 } : { duration: 360, easing: 'easeOutQuart' };
   }
 
+  // Chart.js only fires options.onHover for mousemove, never for mouseout, so a
+  // pointer that exits straight through the ring leaves the last slice stuck in
+  // its hover state. This listener is the only reliable "hover ended" signal.
+  let modelHoverCanvas = null;
+  let modelLeaveHandler = null;
+
+  function detachModelLeave() {
+    if (modelHoverCanvas && modelLeaveHandler) {
+      modelHoverCanvas.removeEventListener('mouseleave', modelLeaveHandler);
+    }
+    modelHoverCanvas = null;
+    modelLeaveHandler = null;
+  }
+
   function destroyModel() {
+    detachModelLeave();
     if (modelChart) {
       modelChart.destroy();
       modelChart = null;
@@ -142,20 +192,33 @@
     ];
   }
 
-  function renderModelDistribution(canvas, items, mode) {
+  // The doughnut slices and the breakdown table share one colour assignment.
+  // It is keyed by model name, so rows the chart drops (zero/unknown value)
+  // can never shift the mapping out of step with the table.
+  function modelChartRows(items, mode) {
+    return (items || []).map(item => ({ item, value: modelValue(item, mode) }))
+      .filter(row => row.value != null && row.value > 0)
+      .map((row, index) => ({ ...row, color: palette[index % palette.length] }));
+  }
+
+  function modelColors(items, mode) {
+    return new Map(modelChartRows(items, mode).map(row => [String(row.item.model), row.color]));
+  }
+
+  function renderModelDistribution(canvas, items, mode, { onHoverModel = null } = {}) {
     ensureChart();
     ensureModelTooltipPositioner();
     destroyModel();
-    const rows = (items || []).map(item => ({ item, value: modelValue(item, mode) }))
-      .filter(row => row.value != null && row.value > 0);
+    const rows = modelChartRows(items, mode);
     if (!rows.length) return false;
 
     const labels = rows.map(row => row.item.model);
     const data = rows.map(row => row.value);
-    const backgroundColor = rows.map((_, i) => palette[i % palette.length]);
+    const backgroundColor = rows.map(row => row.color);
 
     modelChart = new Chart(canvas, {
       type: 'doughnut',
+      plugins: [ringCentreOffset],
       data: {
         labels,
         datasets: [{
@@ -171,22 +234,22 @@
         responsive: true,
         maintainAspectRatio: false,
         cutout: '68%',
+        layout: { padding: RING_PADDING },
         animation: doughnutAnimation(),
+        // The breakdown table already names every model in a matching colour,
+        // so a legend here would be a third copy of the same list.
+        onHover(event, active) {
+          if (!onHoverModel) return;
+          const index = active?.[0]?.index;
+          onHoverModel(index == null ? null : String(rows[index].item.model));
+        },
         plugins: {
-          legend: {
-            position: 'bottom',
-            labels: {
-              color: '#cbd5e1',
-              usePointStyle: true,
-              pointStyle: 'circle',
-              boxWidth: 7,
-              boxHeight: 7,
-              padding: 14,
-              font: { family: "'Inter', -apple-system, sans-serif", size: 11, weight: '500' }
-            }
-          },
+          legend: { display: false },
           tooltip: {
-            position: 'modelAvoidCenter',
+            position: 'modelAvoidCentre',
+            // The anchor is a parking spot, not a point on the slice, so a
+            // caret would be pointing at nothing.
+            caretSize: 0,
             backgroundColor: 'rgba(12, 16, 26, 0.95)',
             borderColor: 'rgba(255, 255, 255, 0.12)',
             borderWidth: 1,
@@ -206,6 +269,12 @@
         }
       }
     });
+
+    if (onHoverModel) {
+      modelHoverCanvas = canvas;
+      modelLeaveHandler = () => onHoverModel(null);
+      canvas.addEventListener('mouseleave', modelLeaveHandler);
+    }
     return true;
   }
 
@@ -397,5 +466,5 @@
     return true;
   }
 
-  window.DashboardCharts = { renderModelDistribution, renderTokenTrend, destroyModel, destroyTrend };
+  window.DashboardCharts = { renderModelDistribution, renderTokenTrend, modelColors, destroyModel, destroyTrend };
 })();
