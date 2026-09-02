@@ -1128,9 +1128,13 @@ modelBody.addEventListener('mouseleave', () => {
   syncModelHighlight(null);
 });
 
+// Only the model-name column is clickable; the number columns stay selectable
+// so a double-click can copy a value without switching the trend.
 modelBody.addEventListener('click', event => {
-  const row = event.target.closest('tr[data-model-name]');
-  if (!row || !modelBody.contains(row)) return;
+  const cell = event.target.closest('td.model');
+  if (!cell || !modelBody.contains(cell)) return;
+  const row = cell.parentElement;
+  if (!row?.dataset.modelName) return;
   selectTrendModelFromChart(row.dataset.modelName);
 });
 

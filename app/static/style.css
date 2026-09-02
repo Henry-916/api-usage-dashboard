@@ -852,7 +852,7 @@ h2 {
   transition: background 0.15s ease;
 }
 
-.compact-table tbody tr[data-model-name] {
+.compact-table tbody tr[data-model-name] td.model {
   cursor: pointer;
 }
 
