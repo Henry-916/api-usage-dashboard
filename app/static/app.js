@@ -837,11 +837,34 @@ function updateModelCenterStat(rendered, { animate = false } = {}) {
   }
 }
 
-// Hovering a doughnut slice marks the matching row in the breakdown table.
 function highlightModelRow(model) {
-  state.hoveredModel = model;
   modelBody.querySelectorAll('tr[data-model-name]').forEach(row => {
     row.classList.toggle('model-row-active', model !== null && row.dataset.modelName === model);
+  });
+}
+
+function syncModelHighlight(model) {
+  if (state.hoveredModel === model) return;
+  state.hoveredModel = model;
+  highlightModelRow(model);
+  try {
+    dashboardCharts()?.highlightModelSlice?.(model);
+  } catch {
+    // Keep table hover usable even if the chart is unavailable or mid-render.
+  }
+}
+
+function selectTrendModelFromChart(model) {
+  if (!model) return;
+  const selection = String(model);
+  const changed = state.selectedModel !== selection;
+  state.selectedModel = selection;
+  modelSelect.value = TrendSelection.encodeOptionValue(selection);
+  persistTrendSelection(selection);
+  if (changed) void loadTrend(selection);
+  trendBox.closest('.analytics-panel')?.scrollIntoView({
+    behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    block: 'start'
   });
 }
 
@@ -858,7 +881,7 @@ function renderModelChart({ animate = false } = {}) {
       modelCanvas,
       sortModelItems(response.items || []),
       state.modelMode,
-      { onHoverModel: highlightModelRow }
+      { onHoverModel: syncModelHighlight, onSelectModel: selectTrendModelFromChart }
     );
     modelEmpty.classList.toggle('hidden', rendered);
     updateModelCenterStat(rendered, { animate });
@@ -902,7 +925,13 @@ function applyModelRenderResult(failure) {
 }
 
 function refreshModelViews({ animate = false } = {}) {
-  applyModelRenderResult(renderModelViews({ animate }));
+  const failure = renderModelViews({ animate });
+  try {
+    dashboardCharts()?.highlightModelSlice?.(state.hoveredModel);
+  } catch {
+    // Rendering the table must not depend on programmatic chart highlighting.
+  }
+  applyModelRenderResult(failure);
 }
 
 function updateModelModeControls() {
@@ -1082,6 +1111,22 @@ async function loadTrend(selection, { silent = false } = {}) {
     endTrendSwitch(sequence, silent ? false : updated);
   }
 }
+
+modelBody.addEventListener('mouseover', event => {
+  const row = event.target.closest('tr[data-model-name]');
+  if (!row || !modelBody.contains(row)) return;
+  syncModelHighlight(row.dataset.modelName);
+});
+
+modelBody.addEventListener('mouseleave', () => {
+  syncModelHighlight(null);
+});
+
+modelBody.addEventListener('click', event => {
+  const row = event.target.closest('tr[data-model-name]');
+  if (!row || !modelBody.contains(row)) return;
+  selectTrendModelFromChart(row.dataset.modelName);
+});
 
 modeTokenBtn.addEventListener('click', () => {
   if (state.modelMode === 'token') return;

@@ -1,6 +1,7 @@
 (() => {
   'use strict';
   let modelChart = null;
+  let modelSliceIndex = new Map();
   let trendChart = null;
   let trendItems = [];
 
@@ -140,10 +141,35 @@
 
   function destroyModel() {
     detachModelLeave();
+    modelSliceIndex = new Map();
     if (modelChart) {
       modelChart.destroy();
       modelChart = null;
     }
+  }
+
+  function highlightModelSlice(model) {
+    if (!modelChart || model == null || !modelSliceIndex.has(String(model))) {
+      if (!modelChart) return;
+      modelChart.setActiveElements([]);
+      modelChart.tooltip?.setActiveElements([], {});
+      modelChart.update('none');
+      return;
+    }
+
+    const index = modelSliceIndex.get(String(model));
+    const arc = modelChart.getDatasetMeta(0)?.data?.[index];
+    if (!arc) {
+      modelChart.setActiveElements([]);
+      modelChart.tooltip?.setActiveElements([], {});
+      modelChart.update('none');
+      return;
+    }
+
+    const elements = [{ datasetIndex: 0, index }];
+    modelChart.setActiveElements(elements);
+    modelChart.tooltip?.setActiveElements(elements, { x: arc.x, y: arc.y });
+    modelChart.update('none');
   }
 
   function destroyTrend() {
@@ -205,12 +231,14 @@
     return new Map(modelChartRows(items, mode).map(row => [String(row.item.model), row.color]));
   }
 
-  function renderModelDistribution(canvas, items, mode, { onHoverModel = null } = {}) {
+  function renderModelDistribution(canvas, items, mode, { onHoverModel = null, onSelectModel = null } = {}) {
     ensureChart();
     ensureModelTooltipPositioner();
     destroyModel();
     const rows = modelChartRows(items, mode);
     if (!rows.length) return false;
+    modelSliceIndex = new Map();
+    rows.forEach((row, index) => modelSliceIndex.set(String(row.item.model), index));
 
     const labels = rows.map(row => row.item.model);
     const data = rows.map(row => row.value);
@@ -242,6 +270,12 @@
           if (!onHoverModel) return;
           const index = active?.[0]?.index;
           onHoverModel(index == null ? null : String(rows[index].item.model));
+        },
+        onClick(event, active) {
+          if (!onSelectModel) return;
+          const index = active?.[0]?.index;
+          if (index == null) return;
+          onSelectModel(String(rows[index].item.model));
         },
         plugins: {
           legend: { display: false },
@@ -466,5 +500,12 @@
     return true;
   }
 
-  window.DashboardCharts = { renderModelDistribution, renderTokenTrend, modelColors, destroyModel, destroyTrend };
+  window.DashboardCharts = {
+    renderModelDistribution,
+    renderTokenTrend,
+    modelColors,
+    highlightModelSlice,
+    destroyModel,
+    destroyTrend
+  };
 })();
