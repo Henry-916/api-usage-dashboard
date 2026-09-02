@@ -733,7 +733,7 @@ function renderModelTable(items, { animate = false } = {}) {
     modelBody.innerHTML = sortedItems.map((item, rowIndex) => {
       const color = colors.get(String(item.model));
       const badgeClass = color ? 'model-badge model-swatch' : modelFamilyClass(item.model);
-      return `<tr data-model-name="${esc(item.model)}"${color ? ` style="--swatch: ${esc(color)}"` : ''}>
+      return `<tr data-model-name="${esc(item.model)}" tabindex="0"${color ? ` style="--swatch: ${esc(color)}"` : ''}>
       <td class="model"><span class="${badgeClass}">${esc(item.model)}</span></td>
       <td class="tabular-nums" data-model-requests="${rowIndex}">${fmtNum(item.requests)}</td>
       <td class="tabular-nums" data-model-tokens="${rowIndex}">${fmtCompact(item.total_tokens)}</td>
@@ -861,7 +861,10 @@ function selectTrendModelFromChart(model) {
   state.selectedModel = selection;
   modelSelect.value = TrendSelection.encodeOptionValue(selection);
   persistTrendSelection(selection);
-  if (changed) void loadTrend(selection);
+  // Only scroll when the trend actually switches: re-picking the current model
+  // (or double-clicking a cell to copy a number) must not move the page.
+  if (!changed) return;
+  void loadTrend(selection);
   trendBox.closest('.analytics-panel')?.scrollIntoView({
     behavior: prefersReducedMotion() ? 'auto' : 'smooth',
     block: 'start'
@@ -890,6 +893,15 @@ function renderModelChart({ animate = false } = {}) {
     modelEmpty.classList.remove('hidden');
     // The empty state alone hides the cause; let the caller report it.
     throw error;
+  }
+  // A fresh chart instance starts with no active slice, so re-apply the hover
+  // the table is still showing; syncModelHighlight would otherwise skip it.
+  if (state.hoveredModel !== null) {
+    try {
+      charts.highlightModelSlice?.(state.hoveredModel);
+    } catch {
+      // A chart without the restored highlight is still usable.
+    }
   }
 }
 
@@ -925,13 +937,7 @@ function applyModelRenderResult(failure) {
 }
 
 function refreshModelViews({ animate = false } = {}) {
-  const failure = renderModelViews({ animate });
-  try {
-    dashboardCharts()?.highlightModelSlice?.(state.hoveredModel);
-  } catch {
-    // Rendering the table must not depend on programmatic chart highlighting.
-  }
-  applyModelRenderResult(failure);
+  applyModelRenderResult(renderModelViews({ animate }));
 }
 
 function updateModelModeControls() {
@@ -1126,6 +1132,25 @@ modelBody.addEventListener('click', event => {
   const row = event.target.closest('tr[data-model-name]');
   if (!row || !modelBody.contains(row)) return;
   selectTrendModelFromChart(row.dataset.modelName);
+});
+
+// Keyboard equivalent of the row click, plus the hover highlight for focus.
+modelBody.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  const row = event.target.closest('tr[data-model-name]');
+  if (!row || !modelBody.contains(row)) return;
+  event.preventDefault();
+  selectTrendModelFromChart(row.dataset.modelName);
+});
+
+modelBody.addEventListener('focusin', event => {
+  const row = event.target.closest('tr[data-model-name]');
+  if (!row || !modelBody.contains(row)) return;
+  syncModelHighlight(row.dataset.modelName);
+});
+
+modelBody.addEventListener('focusout', () => {
+  syncModelHighlight(null);
 });
 
 modeTokenBtn.addEventListener('click', () => {

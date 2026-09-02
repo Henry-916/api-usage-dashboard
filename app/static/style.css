@@ -852,6 +852,23 @@ h2 {
   transition: background 0.15s ease;
 }
 
+.compact-table tbody tr[data-model-name] {
+  cursor: pointer;
+}
+
+.compact-table tbody tr[data-model-name]:focus {
+  outline: none;
+}
+
+.compact-table tbody tr[data-model-name]:focus-visible td:first-child {
+  box-shadow: inset 2px 0 0 var(--swatch, var(--accent));
+}
+
+.compact-table tbody tr[data-model-name]:focus-visible td {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
 .compact-table tbody tr.model-row-active td {
   background: rgba(255, 255, 255, 0.055);
 }
