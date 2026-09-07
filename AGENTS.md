@@ -14,25 +14,28 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8765 --reload
 ```
 
 - `.env` is loaded at import time; `TIMEZONE` must be a valid `zoneinfo` name. Install Chromium before starting the app.
-- Run Python tests with `pytest`; useful focused commands are `pytest tests/test_service.py -q`, `pytest tests/test_provider.py -q`, and `pytest tests/test_service.py::test_name -q`.
-- Frontend verification is `node --test tests/test_trend_selection.js`, `node --check app/static/app.js app/static/charts.js app/static/trend-selection.js`, and `git diff --check`.
-- `python scripts/probe_analytics_contract.py` is interactive and read-only: it needs a locally authenticated browser profile and may print only statuses, field names, and types.
+- Run Python tests with `pytest`; useful focused commands are `pytest tests/test_service.py -q`, `pytest tests/test_provider.py -q`, and `pytest tests/test_service.py::test_models_partial_result_preserves_provider_errors_and_uses_latest_model -q`.
+- Frontend verification is `node --test tests/test_trend_selection.js`, one `node --check` invocation per file (`app/static/app.js`, `app/static/charts.js`, and `app/static/trend-selection.js`), and `git diff --check`.
+- `python scripts/vendor_assets.py` intentionally downloads and replaces vendored Chart.js/font assets; run it only for an asset refresh, not as a normal build or test step.
+- `python scripts/probe_analytics_contract.py` is interactive and read-only: it needs a locally authenticated browser profile and prints provider/status information, counts, selected field types, and failure summaries; it must not print credential values or complete upstream responses.
 - There is no configured lint, typecheck, frontend build/package manager, CI workflow, or lockfile. The dashboard is `http://127.0.0.1:8765`; bind it locally only.
 
 ## Architecture
 
 - `app.main:app` serves `app/static/index.html` and `/static`; lifespan initializes SQLite and browser auth, refreshes one snapshot, starts the collector, then cancels/cleans up on shutdown.
-- `app.config` owns `.env` loading, timezone validation, provider definitions, browser/database paths, and collector timing. `COLLECT_INTERVAL_SECONDS` defaults to 600 and is clamped to at least 60 seconds. `.env.example` defaults all provider cost groups to `CNY`.
+- `app.config` owns `.env` loading, timezone validation, provider definitions, browser/database paths, and collector timing. `COLLECT_INTERVAL_SECONDS` defaults to 600 and is clamped to at least 60 seconds; `DATABASE_PATH` and `BROWSER_PROFILE_PATH` are configurable. `.env.example` defaults all provider cost groups to `CNY`.
 - `app.provider.UsageProviderClient` owns upstream GETs, browser-derived auth headers, envelope unwrapping, one credential-refresh retry, and provider parsing. Snapshot failures become `AccountSnapshot.error`; analytics returns partial data or HTTP 503.
 - `app.service.DashboardService` owns provider concurrency/order, refresh locking, analytics ranges, aggregation envelopes, and recommended-model selection.
+- Recommended trend model order is `DEFAULT_TREND_MODEL` when present in today’s model set, then latest model from `/usage`, then highest-token model, then a stable model-name fallback.
 - Keep `app.analytics` pure: no HTTP, FastAPI, SQLite, or global provider access. `app.db` stores account snapshots; usage and trends are fetched upstream on demand.
 - Frontend ownership is split between `app.js` (loading/request lifecycle), `charts.js` (Chart.js instances and teardown), and `trend-selection.js` (selection, storage, and fan-out).
 
 ## Runtime And Security
 
 - On Windows, Playwright runs on a dedicated thread with a `ProactorEventLoop`; `uvicorn --reload` uses a selector loop that cannot spawn the Playwright driver.
-- Authentication uses a persistent Chromium profile. `BROWSER_AUTO_OPEN`, `BROWSER_HEADLESS`, and `BROWSER_PROFILE_PATH` control browser behavior. `data/usage.db` and `data/browser-profile/` are sensitive and gitignored.
-- Credentials remain in process memory. Never put Bearer tokens, passwords, cookies, access tokens, device IDs, or browser-session material in config, SQLite, logs, tests, fixtures, or reports. MyTokk requires `X-Device-ID`.
+- Authentication uses a persistent Chromium profile. `BROWSER_AUTO_OPEN`, `BROWSER_HEADLESS`, and `BROWSER_PROFILE_PATH` control browser behavior. The default `data/usage.db` and `data/browser-profile/` paths are sensitive and gitignored; custom paths need equivalent protection.
+- Captured API authorization/device headers remain in process memory only, while the persistent Chromium profile necessarily stores website session state on disk. Never put real Bearer tokens, passwords, cookies, access tokens, device IDs, or browser-session material in config, SQLite, logs, fixtures, or reports. MyTokk requires `X-Device-ID`; synthetic test sentinels are acceptable in tests.
+- Collector and provider errors are exposed through API responses, so keep exception messages redacted and never include credentials, cookies, device IDs, or raw headers.
 
 ## Analytics Contracts
 
@@ -48,4 +51,4 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8765 --reload
 - Load analytics modules independently with `Promise.allSettled`; one module failure must not blank the page.
 - “全部模型” is synthetic client-side fan-out: issue one `/api/analytics/token-trend` request per model, merge fulfilled results, and report partial failures. Do not send it as an upstream all-model query.
 - On trend changes, abort stale user requests and use the sequence guard before rendering newer results. The 60-second poll refreshes the current selection, does not reload models, and skips a silent refresh while a user trend request is in flight.
-- If a browser control appears missing, check served HTML, script URLs, and browser cache before changing data logic.
+- The served script order in `app/static/index.html` is vendored Chart.js, `charts.js`, `trend-selection.js`, then `app.js`; check it and the actual served HTML before changing data logic for a missing browser control.
