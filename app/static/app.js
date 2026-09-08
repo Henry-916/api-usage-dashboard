@@ -57,6 +57,8 @@ const state = {
 const STORAGE_MODEL_KEY = 'api-usage-dashboard.selected-trend-model';
 const STORAGE_ALL_MODELS_KEY = 'api-usage-dashboard.selected-trend-all-models';
 const TrendSelection = window.DashboardTrendSelection;
+const TrendCache = window.DashboardTrendCache;
+const trendCache = TrendCache.createTrendCache();
 const ALL_MODELS_SELECTION = TrendSelection.ALL_MODELS_SELECTION;
 
 // Formatters & Utilities
@@ -950,7 +952,7 @@ function updateModelModeControls() {
 }
 
 function chooseModel(response) {
-  const models = (response.items || []).map(item => item.model);
+  const models = uniqueModelNames(response.items);
   const storedModel = localStorage.getItem(STORAGE_MODEL_KEY);
   const storedAllModelsRaw = localStorage.getItem(STORAGE_ALL_MODELS_KEY);
   const storedAllModels = storedAllModelsRaw === null ? null : storedAllModelsRaw === '1';
@@ -959,8 +961,9 @@ function chooseModel(response) {
   if (storedModel) localStorage.removeItem(STORAGE_MODEL_KEY);
   if (storedAllModels) localStorage.removeItem(STORAGE_ALL_MODELS_KEY);
   const available = new Set(models);
-  if (response.recommended_model && available.has(response.recommended_model)) return response.recommended_model;
-  return response.items?.[0]?.model || null;
+  const recommended = String(response.recommended_model ?? '').trim();
+  if (recommended && available.has(recommended)) return recommended;
+  return models[0] || null;
 }
 
 function persistTrendSelection(selection) {
@@ -974,16 +977,29 @@ function persistTrendSelection(selection) {
   else localStorage.removeItem(STORAGE_MODEL_KEY);
 }
 
+function uniqueModelNames(items) {
+  const models = [];
+  const seen = new Set();
+  for (const item of items || []) {
+    const model = String(item?.model ?? '').trim();
+    if (!model || seen.has(model)) continue;
+    seen.add(model);
+    models.push(model);
+  }
+  return models;
+}
+
 function renderModelSelect(items, selected) {
-  const options = items.map(item => `<option value="${esc(TrendSelection.encodeOptionValue(item.model))}">${esc(item.model)}</option>`).join('');
-  modelSelect.innerHTML = items.length
+  const models = uniqueModelNames(items);
+  const options = models.map(model => `<option value="${esc(TrendSelection.encodeOptionValue(model))}">${esc(model)}</option>`).join('');
+  modelSelect.innerHTML = models.length
     ? `<option value="${TrendSelection.encodeOptionValue(ALL_MODELS_SELECTION)}">全部模型</option>${options}`
     : '';
-  modelSelect.disabled = !items.length;
+  modelSelect.disabled = !models.length;
   if (selected !== null) modelSelect.value = TrendSelection.encodeOptionValue(selected);
 }
 
-async function loadModels({ loadTrendAfter = true } = {}) {
+async function loadModels({ loadTrendAfter = true, bypassTrendCache = false } = {}) {
   try {
     const response = await getJSON('/api/analytics/models');
     state.modelResponse = response;
@@ -994,7 +1010,9 @@ async function loadModels({ loadTrendAfter = true } = {}) {
     state.selectedModel = selected;
     renderModelSelect(response.items || [], selected);
     persistTrendSelection(selected);
-    if (loadTrendAfter && selected !== null) await loadTrend(selected);
+    if (loadTrendAfter && selected !== null) {
+      await loadTrend(selected, { bypassCache: bypassTrendCache });
+    }
     if (!selected) {
       dashboardCharts()?.destroyTrend?.();
       trendEmpty.classList.remove('hidden');
@@ -1059,15 +1077,26 @@ function mergeTrendResponses(responses) {
   });
 }
 
-async function getTrendResponse(selection, signal) {
-  const models = (state.modelResponse?.items || []).map(item => item.model).filter(Boolean);
+async function getConcreteTrendResponse(model, signal, { bypassCache = false } = {}) {
+  if (!bypassCache) {
+    const cached = trendCache.get(model);
+    if (cached !== undefined) return cached;
+  }
+  const response = await getJSON(`/api/analytics/token-trend?model=${encodeURIComponent(model)}`, { signal });
+  // Only successful JSON responses reach this point. Failed requests are never cached.
+  trendCache.set(model, response);
+  return response;
+}
+
+async function getTrendResponse(selection, signal, { bypassCache = false } = {}) {
+  const models = uniqueModelNames(state.modelResponse?.items);
   const requestedModels = TrendSelection.requestModelsForSelection(selection, models);
   if (!TrendSelection.isAllModels(selection)) {
     const model = requestedModels[0];
-    return getJSON(`/api/analytics/token-trend?model=${encodeURIComponent(model)}`, { signal });
+    return getConcreteTrendResponse(model, signal, { bypassCache });
   }
   const results = await Promise.allSettled(requestedModels.map(name =>
-    getJSON(`/api/analytics/token-trend?model=${encodeURIComponent(name)}`, { signal })
+    getConcreteTrendResponse(name, signal, { bypassCache })
   ));
   const responses = results.filter(result => result.status === 'fulfilled').map(result => result.value);
   if (!responses.length) {
@@ -1082,7 +1111,7 @@ async function getTrendResponse(selection, signal) {
   };
 }
 
-async function loadTrend(selection, { silent = false } = {}) {
+async function loadTrend(selection, { silent = false, bypassCache = false } = {}) {
   if (selection === null) return;
   if (silent && state.trendInFlight) return;
   if (state.trendController) state.trendController.abort();
@@ -1093,7 +1122,7 @@ async function loadTrend(selection, { silent = false } = {}) {
   let updated = false;
   if (!silent) beginTrendSwitch(sequence);
   try {
-    const response = await getTrendResponse(selection, controller.signal);
+    const response = await getTrendResponse(selection, controller.signal, { bypassCache });
     if (sequence !== state.trendSequence) return;
     trendRange.textContent = fmtRange(response.range);
     const warning = response.partial
@@ -1213,7 +1242,7 @@ refreshBtn.addEventListener('click', async () => {
       loadProviderStatus(),
       loadAccountCards({ animate: true }),
       loadRecentUsage({ resetPage: true }),
-      loadModels()
+      loadModels({ bypassTrendCache: true })
     ]);
   } finally {
     setRefreshButtonLoading(false);
@@ -1228,6 +1257,6 @@ setInterval(() => {
     loadProviderStatus(),
     loadAccountCards({ animate: false }),
     loadRecentUsage(),
-    loadTrend(state.selectedModel, { silent: true })
+    loadTrend(state.selectedModel, { silent: true, bypassCache: true })
   ]);
 }, 60_000);

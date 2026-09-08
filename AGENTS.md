@@ -51,4 +51,5 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8765 --reload
 - Load analytics modules independently with `Promise.allSettled`; one module failure must not blank the page.
 - “全部模型” is synthetic client-side fan-out: issue one `/api/analytics/token-trend` request per model, merge fulfilled results, and report partial failures. Do not send it as an upstream all-model query.
 - On trend changes, abort stale user requests and use the sequence guard before rendering newer results. The 60-second poll refreshes the current selection, does not reload models, and skips a silent refresh while a user trend request is in flight.
-- The served script order in `app/static/index.html` is vendored Chart.js, `charts.js`, `trend-selection.js`, then `app.js`; check it and the actual served HTML before changing data logic for a missing browser control.
+- Trend responses use an in-memory per-model cache in `trend-cache.js` with a 45-second TTL and 32-entry LRU limit; failed responses are not cached, while the 60-second poll and manual refresh bypass the cache.
+- The served script order in `app/static/index.html` is vendored Chart.js, `charts.js`, `trend-selection.js`, `trend-cache.js`, then `app.js`; check it and the actual served HTML before changing data logic for a missing browser control.

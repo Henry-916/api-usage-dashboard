@@ -324,7 +324,8 @@
     const common = {
       type: 'line',
       tension: 0.35,
-      pointRadius: 2.5,
+      pointRadius: 0,
+      pointHitRadius: 7,
       pointHoverRadius: 5,
       pointBackgroundColor: '#ffffff',
       borderWidth: 2,
@@ -389,7 +390,7 @@
         borderDash: [5, 5],
         borderWidth: 2,
         fill: false,
-        pointRadius: 2.5,
+        pointRadius: 0,
         yAxisID: 'yPercent'
       }
     ];
@@ -423,6 +424,8 @@
         responsive: true,
         maintainAspectRatio: false,
         animation: trendAnimation(),
+        animations: { active: { duration: 0 } },
+        transitions: { active: { animation: { duration: 0 } } },
         interaction: { mode: 'index', intersect: false },
         scales: {
           x: {
@@ -471,6 +474,7 @@
             }
           },
           tooltip: {
+            animation: { duration: 0 },
             backgroundColor: 'rgba(12, 16, 26, 0.95)',
             borderColor: 'rgba(255, 255, 255, 0.12)',
             borderWidth: 1,
