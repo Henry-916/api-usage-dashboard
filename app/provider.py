@@ -16,6 +16,10 @@ class ProviderError(RuntimeError):
     pass
 
 
+_TREND_HTTP_CONCURRENCY = 6
+_TREND_HTTP_LIMITER = asyncio.Semaphore(_TREND_HTTP_CONCURRENCY)
+
+
 def _unwrap(payload: Any) -> Any:
     current = payload
     for _ in range(3):
@@ -88,12 +92,19 @@ class UsageProviderClient:
             headers["X-Device-ID"] = credentials.device_id
         return headers
 
-    async def _get(self, path: str, *, params: dict[str, Any] | None = None) -> Any:
+    async def _get(self, path: str, *, params: dict[str, Any] | None = None, limiter: asyncio.Semaphore | None = None) -> Any:
         query = dict(params or {})
         query.setdefault("timezone", TIMEZONE)
         for attempt in range(2):
             headers = await self._headers()
-            response = await self._client.get(path, params=query, headers=headers)
+            if limiter is None:
+                response = await self._client.get(path, params=query, headers=headers)
+            else:
+                await limiter.acquire()
+                try:
+                    response = await self._client.get(path, params=query, headers=headers)
+                finally:
+                    limiter.release()
             if response.status_code not in (401, 403):
                 response.raise_for_status()
                 try:
@@ -276,7 +287,7 @@ class UsageProviderClient:
             "include_trend": "true", "include_model_stats": "false", "include_group_stats": "false",
         }
         _with_filters(params, filters, exclude={"model", "granularity"})
-        payload = await self._get("/usage/dashboard/snapshot-v2", params=params)
+        payload = await self._get("/usage/dashboard/snapshot-v2", params=params, limiter=_TREND_HTTP_LIMITER)
         if not isinstance(payload, dict):
             return []
         items = payload.get("trend", [])

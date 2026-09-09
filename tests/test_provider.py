@@ -1,5 +1,6 @@
 import httpx
 import pytest
+import asyncio
 
 from app.browser_auth import BrowserCredentials
 from app.config import ProviderConfig
@@ -103,6 +104,62 @@ async def test_401_refreshes_browser_credentials_and_retries_new_endpoint():
         if request.headers["Authorization"]=="Bearer expired": return httpx.Response(401,json={"detail":"expired"})
         return httpx.Response(200,json={"data":{"models":[]}})
     client=UsageProviderClient(config(),auth,transport=httpx.MockTransport(handler)); result=await client.get_dashboard_models(start_date="2026-08-26",end_date="2026-08-27"); await client.close(); assert result==[]; assert auth.refresh_count==1
+
+
+@pytest.mark.asyncio
+async def test_trend_http_concurrency_is_limited_process_wide():
+    active = 0
+    maximum = 0
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal active, maximum
+        active += 1
+        maximum = max(maximum, active)
+        if active == 6:
+            started.set()
+        await release.wait()
+        active -= 1
+        return httpx.Response(200, json={"data": {"trend": []}})
+
+    clients = [
+        UsageProviderClient(config(), FakeCredentialSource("Bearer secret"), transport=httpx.MockTransport(handler))
+        for _ in range(12)
+    ]
+    requests = [
+        asyncio.create_task(client.get_token_trend(start_date="2026-08-26", end_date="2026-08-27", granularity="hour", model="gpt-test"))
+        for client in clients
+    ]
+    await asyncio.wait_for(started.wait(), timeout=1)
+    await asyncio.sleep(0)
+    assert maximum == 6
+    release.set()
+    await asyncio.gather(*requests)
+    await asyncio.gather(*(client.close() for client in clients))
+
+
+@pytest.mark.asyncio
+async def test_trend_http_permit_releases_after_failure():
+    calls = 0
+
+    async def handler(_: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ConnectError("upstream unavailable")
+        return httpx.Response(200, json={"data": {"trend": []}})
+
+    client = UsageProviderClient(
+        config(), FakeCredentialSource("Bearer secret"), transport=httpx.MockTransport(handler)
+    )
+    with pytest.raises(httpx.ConnectError):
+        await client.get_token_trend(start_date="2026-08-26", end_date="2026-08-27", granularity="hour", model="gpt-test")
+    assert await client.get_token_trend(
+        start_date="2026-08-26", end_date="2026-08-27", granularity="hour", model="gpt-test"
+    ) == []
+    assert calls == 2
+    await client.close()
 
 
 @pytest.mark.asyncio

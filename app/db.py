@@ -40,6 +40,10 @@ CREATE TABLE IF NOT EXISTS snapshots (
 );
 CREATE INDEX IF NOT EXISTS idx_snapshots_provider_time
 ON snapshots(provider, collected_at DESC);
+CREATE TABLE IF NOT EXISTS latest_snapshots (
+    provider TEXT PRIMARY KEY,
+    snapshot_id INTEGER NOT NULL
+);
 """
 
 
@@ -57,8 +61,75 @@ class SnapshotStore:
         await asyncio.to_thread(self._init_sync)
 
     def _init_sync(self) -> None:
-        with self._connect() as conn:
-            conn.executescript(SCHEMA)
+        conn = self._connect()
+        try:
+            with conn:
+                conn.execute("BEGIN")
+                latest_snapshots_exists = conn.execute(
+                    """
+                    SELECT 1
+                    FROM sqlite_master
+                    WHERE type = 'table' AND name = 'latest_snapshots'
+                    """
+                ).fetchone() is not None
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS snapshots (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        provider TEXT NOT NULL,
+                        provider_name TEXT NOT NULL,
+                        currency_label TEXT NOT NULL,
+                        collected_at TEXT NOT NULL,
+                        balance REAL,
+                        total_cost REAL,
+                        today_cost REAL,
+                        total_actual_cost REAL,
+                        today_actual_cost REAL,
+                        total_requests INTEGER,
+                        today_requests INTEGER,
+                        total_tokens INTEGER,
+                        today_tokens INTEGER,
+                        total_input_tokens INTEGER,
+                        today_input_tokens INTEGER,
+                        total_output_tokens INTEGER,
+                        today_output_tokens INTEGER,
+                        total_cache_read_tokens INTEGER,
+                        today_cache_read_tokens INTEGER,
+                        total_cache_creation_tokens INTEGER,
+                        today_cache_creation_tokens INTEGER,
+                        rpm REAL,
+                        tpm REAL,
+                        average_duration_ms REAL,
+                        error TEXT
+                    )
+                """)
+                conn.execute("""
+                    CREATE INDEX IF NOT EXISTS idx_snapshots_provider_time
+                    ON snapshots(provider, collected_at DESC)
+                """)
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS latest_snapshots (
+                        provider TEXT PRIMARY KEY,
+                        snapshot_id INTEGER NOT NULL
+                    )
+                """)
+                if not latest_snapshots_exists:
+                    latest_by_provider: dict[str, dict[str, Any]] = {}
+                    cursor = conn.execute(
+                        "SELECT id, provider, collected_at FROM snapshots ORDER BY id"
+                    )
+                    for row in cursor:
+                        candidate = dict(row)
+                        provider = candidate["provider"]
+                        current = latest_by_provider.get(provider)
+                        if current is None or self._sort_key(candidate) > self._sort_key(current):
+                            latest_by_provider[provider] = candidate
+
+                    conn.executemany(
+                        "INSERT INTO latest_snapshots (provider, snapshot_id) VALUES (?, ?)",
+                        [(provider, row["id"]) for provider, row in latest_by_provider.items()],
+                    )
+        finally:
+            conn.close()
 
     async def save_many(self, snapshots: list[AccountSnapshot]) -> None:
         await asyncio.to_thread(self._save_many_sync, snapshots)
@@ -79,8 +150,36 @@ class SnapshotStore:
         for snapshot in snapshots:
             data = snapshot.to_dict()
             rows.append(tuple(data[col] for col in columns))
-        with self._connect() as conn:
-            conn.executemany(sql, rows)
+        conn = self._connect()
+        try:
+            with conn:
+                cursor = conn.cursor()
+                for row in rows:
+                    cursor.execute(sql, row)
+                    snapshot_id = cursor.lastrowid
+                    provider = row[0]
+                    candidate = {"id": snapshot_id, "provider": provider, "collected_at": row[3]}
+                    current_row = conn.execute(
+                        """
+                        SELECT s.id, s.provider, s.collected_at
+                        FROM latest_snapshots AS latest
+                        JOIN snapshots AS s ON s.id = latest.snapshot_id
+                        WHERE latest.provider = ?
+                        """,
+                        (provider,),
+                    ).fetchone()
+                    current = dict(current_row) if current_row is not None else None
+                    if current is None or self._sort_key(candidate) > self._sort_key(current):
+                        conn.execute(
+                            """
+                            INSERT INTO latest_snapshots (provider, snapshot_id)
+                            VALUES (?, ?)
+                            ON CONFLICT(provider) DO UPDATE SET snapshot_id = excluded.snapshot_id
+                            """,
+                            (provider, snapshot_id),
+                        )
+        finally:
+            conn.close()
 
     async def latest(self) -> list[dict[str, Any]]:
         return await asyncio.to_thread(self._latest_sync)
@@ -101,19 +200,19 @@ class SnapshotStore:
         return (1, timestamp, row_id)
 
     def _latest_sync(self) -> list[dict[str, Any]]:
-        with self._connect() as conn:
-            rows: list[dict[str, Any]] = [dict(row) for row in conn.execute(
-                "SELECT * FROM snapshots ORDER BY provider, id DESC"
-            ).fetchall()]
-
-        latest_by_provider: dict[str, dict[str, Any]] = {}
-        for row in rows:
-            provider = row["provider"]
-            current = latest_by_provider.get(provider)
-            if current is None or self._sort_key(row) > self._sort_key(current):
-                latest_by_provider[provider] = row
-
-        return list(latest_by_provider.values())
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                """
+                SELECT snapshots.*
+                FROM latest_snapshots
+                JOIN snapshots ON snapshots.id = latest_snapshots.snapshot_id
+                ORDER BY snapshots.provider
+                """
+            ).fetchall()
+            return [dict(row) for row in rows]
+        finally:
+            conn.close()
 
     async def history(self, *, hours: int = 168) -> list[dict[str, Any]]:
         since = datetime.now(timezone.utc) - timedelta(hours=max(1, min(hours, 24 * 90)))
@@ -128,5 +227,8 @@ class SnapshotStore:
         WHERE collected_at >= ?
         ORDER BY collected_at ASC
         """
-        with self._connect() as conn:
+        conn = self._connect()
+        try:
             return [dict(row) for row in conn.execute(sql, (since,)).fetchall()]
+        finally:
+            conn.close()

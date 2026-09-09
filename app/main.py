@@ -45,13 +45,13 @@ def _record_collector_error(exc: Exception) -> None:
 
 async def collector_loop() -> None:
     while True:
+        await asyncio.sleep(COLLECT_INTERVAL_SECONDS)
         _record_collector_attempt()
         try:
             await service.refresh()
             _record_collector_success()
         except Exception as exc:
             _record_collector_error(exc)
-        await asyncio.sleep(COLLECT_INTERVAL_SECONDS)
 
 
 @asynccontextmanager

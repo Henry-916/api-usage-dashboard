@@ -58,6 +58,7 @@ const STORAGE_MODEL_KEY = 'api-usage-dashboard.selected-trend-model';
 const STORAGE_ALL_MODELS_KEY = 'api-usage-dashboard.selected-trend-all-models';
 const TrendSelection = window.DashboardTrendSelection;
 const TrendCache = window.DashboardTrendCache;
+const DashboardScheduling = window.DashboardScheduling;
 const trendCache = TrendCache.createTrendCache();
 const ALL_MODELS_SELECTION = TrendSelection.ALL_MODELS_SELECTION;
 
@@ -1095,9 +1096,11 @@ async function getTrendResponse(selection, signal, { bypassCache = false } = {})
     const model = requestedModels[0];
     return getConcreteTrendResponse(model, signal, { bypassCache });
   }
-  const results = await Promise.allSettled(requestedModels.map(name =>
-    getConcreteTrendResponse(name, signal, { bypassCache })
-  ));
+  const results = await DashboardScheduling.runLimitedFanOut(
+    requestedModels,
+    (name, requestSignal) => getConcreteTrendResponse(name, requestSignal, { bypassCache }),
+    { concurrency: 3, signal }
+  );
   const responses = results.filter(result => result.status === 'fulfilled').map(result => result.value);
   if (!responses.length) {
     const failure = results.find(result => result.status === 'rejected');
@@ -1249,14 +1252,24 @@ refreshBtn.addEventListener('click', async () => {
   }
 });
 
-initialLoad();
-
-// 60-second lightweight poll (does not poll models; refreshes current trend, no countup/skeleton)
-setInterval(() => {
-  Promise.allSettled([
+// 60-second lightweight poll (does not poll models; refreshes current trend, no countup/skeleton).
+// The scheduler waits for this whole batch to finish before starting its next
+// delay, so slow requests cannot create overlapping polling rounds.
+const pollScheduler = DashboardScheduling.createPollScheduler({
+  intervalMs: 60_000,
+  hidden: document.hidden,
+  onPoll: () => Promise.allSettled([
     loadProviderStatus(),
     loadAccountCards({ animate: false }),
     loadRecentUsage(),
     loadTrend(state.selectedModel, { silent: true, bypassCache: true })
-  ]);
-}, 60_000);
+  ])
+});
+
+document.addEventListener('visibilitychange', () => {
+  pollScheduler.setHidden(document.hidden);
+});
+
+initialLoad().finally(() => {
+  pollScheduler.start({ completedAt: Date.now() });
+});
